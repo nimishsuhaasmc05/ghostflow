@@ -1,0 +1,37 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python caches and build artifacts
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*.egg-info/
+build/
+dist-py/
+
+# Node & Frontend build artifacts
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Playwright & test reports
+test-results/
+playwright-report/
+
+# SQLite databases & backups
+*.db
+*.sqlite
+*.sqlite3
+.ghostflow/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Operating system files
+.DS_Store
+Thumbs.db
+

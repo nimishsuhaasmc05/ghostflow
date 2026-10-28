@@ -1,0 +1,53 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Telehealth Clinical API Spec",
+    "version": "2.0.0",
+    "description": "OpenAPI specification for independent telehealth portal."
+  },
+  "paths": {
+    "/api/v1/patients": {
+      "get": {
+        "summary": "List patients",
+        "operationId": "listPatients",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer" }
+          }
+        ],
+        "responses": {
+          "200": { "description": "Patients list" }
+        }
+      }
+    },
+    "/api/v1/patients/{patientId}": {
+      "get": {
+        "summary": "Get patient details",
+        "operationId": "getPatient",
+        "parameters": [
+          {
+            "name": "patientId",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": { "description": "Patient detail" }
+        }
+      }
+    },
+    "/api/v1/legacy/fax": {
+      "post": {
+        "summary": "Stale legacy fax transmission",
+        "operationId": "transmitFax",
+        "responses": {
+          "200": { "description": "Fax queued" }
+        }
+      }
+    }
+  }
+}

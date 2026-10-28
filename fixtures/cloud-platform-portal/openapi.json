@@ -1,0 +1,81 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Cloud Platform Portal API Spec",
+    "version": "1.0.0",
+    "description": "Evaluation OpenAPI specification with matching, disagreeing, and stale operations."
+  },
+  "paths": {
+    "/api/v1/auth/login": {
+      "post": {
+        "summary": "Login to portal",
+        "operationId": "login",
+        "responses": {
+          "200": {
+            "description": "Successful login"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/session": {
+      "get": {
+        "summary": "Get current session",
+        "operationId": "getSession",
+        "responses": {
+          "200": {
+            "description": "Session active"
+          }
+        }
+      }
+    },
+    "/api/v1/deployments": {
+      "get": {
+        "summary": "List deployments",
+        "operationId": "listDeployments",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deployment list"
+          }
+        }
+      }
+    },
+    "/api/v1/deployments/{deploymentId}": {
+      "get": {
+        "summary": "Get deployment detail",
+        "operationId": "getDeployment",
+        "parameters": [
+          {
+            "name": "deploymentId",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deployment details"
+          }
+        }
+      }
+    },
+    "/api/v1/legacy/telemetry": {
+      "post": {
+        "summary": "Stale legacy telemetry endpoint",
+        "operationId": "postTelemetry",
+        "responses": {
+          "200": {
+            "description": "Legacy telemetry accepted"
+          }
+        }
+      }
+    }
+  }
+}

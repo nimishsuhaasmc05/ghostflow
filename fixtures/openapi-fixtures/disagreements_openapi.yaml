@@ -1,0 +1,61 @@
+openapi: "3.0.0"
+info:
+  title: "Disagreements Test API"
+  version: "1.0.0"
+paths:
+  /api/v1/billing/history:
+    get:
+      summary: "Billing history endpoint"
+      responses:
+        "200":
+          description: "Billing list"
+  /api/v1/orders/cancel:
+    post:
+      summary: "Cancel order"
+      responses:
+        "200":
+          description: "Cancelled"
+  /api/v1/orders/{order_id}:
+    get:
+      summary: "Get order"
+      parameters:
+        - name: "order_id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "Order details"
+  /api/v1/tickets:
+    post:
+      summary: "Create ticket"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: "object"
+              required:
+                - "title"
+                - "urgency"
+              properties:
+                title:
+                  type: "string"
+                urgency:
+                  type: "string"
+      responses:
+        "200":
+          description: "Ticket created"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                required:
+                  - "ticket_id"
+                  - "created_at"
+                properties:
+                  ticket_id:
+                    type: "string"
+                  created_at:
+                    type: "string"

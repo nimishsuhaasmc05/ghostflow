@@ -1,0 +1,48 @@
+{
+  "swagger": "2.0",
+  "info": {
+    "title": "Swagger 2.0 Legacy API",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/api/legacy/items": {
+      "get": {
+        "summary": "Get legacy items",
+        "responses": {
+          "200": {
+            "description": "Item list"
+          }
+        }
+      },
+      "post": {
+        "summary": "Create legacy item",
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/ItemCreate"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Created"
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "ItemCreate": {
+      "type": "object",
+      "required": ["title"],
+      "properties": {
+        "title": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,376 @@
+from __future__ import annotations
+import re
+from pathlib import Path
+from typing import Any
+from .models import (
+    ApiCall,
+    ApiRoute,
+    DependencyGraph,
+    Finding,
+    GraphEdge,
+    GraphNode,
+    SchemaModel,
+)
+
+
+def _normalise(path: str) -> str:
+    return re.sub(r"\{[^{}]+\}", "{}", path).rstrip("/") or "/"
+
+
+def _to_rel_path(path_str: str, root: Path | None) -> str:
+    if not root:
+        return path_str.replace("\\", "/")
+    try:
+        p = Path(path_str)
+        if not p.is_absolute():
+            return path_str.replace("\\", "/")
+        p = p.resolve()
+        r = root.resolve()
+        p_str = str(p).lower()
+        r_str = str(r).lower()
+        if p_str.startswith(r_str):
+            rel = str(p)[len(str(r)):].lstrip("\\/")
+            return rel.replace("\\", "/")
+        return str(p.relative_to(r)).replace("\\", "/")
+    except Exception:
+        return Path(path_str).name
+
+
+def build_dependency_graph(
+    calls: list[ApiCall],
+    routes: list[ApiRoute],
+    fe_models: dict[str, SchemaModel],
+    be_models: dict[str, SchemaModel],
+    findings: list[Finding],
+    root_path: str | Path | None = None,
+) -> DependencyGraph:
+    """Build a stable, verified dependency graph linking calls, routes, schemas, and findings."""
+    root = Path(root_path).resolve() if root_path else None
+    nodes: list[GraphNode] = []
+    edges: list[GraphEdge] = []
+    node_id_set: set[str] = set()
+    edge_id_set: set[str] = set()
+
+    def add_node(node: GraphNode):
+        if node.id not in node_id_set:
+            node_id_set.add(node.id)
+            nodes.append(node)
+
+    def add_edge(edge: GraphEdge):
+        if edge.id not in edge_id_set and edge.source in node_id_set and edge.target in node_id_set:
+            edge_id_set.add(edge.id)
+            edges.append(edge)
+
+    # Maps to locate node IDs
+    call_node_map: dict[tuple[str, int, str, str], str] = {}
+    route_node_map: dict[tuple[str, int, str, str], str] = {}
+    fe_schema_node_map: dict[str, str] = {}
+    be_schema_node_map: dict[str, str] = {}
+
+    # 1. Frontend Call Nodes
+    y_call = 60.0
+    for call in calls:
+        rel_file = _to_rel_path(call.file, root)
+        node_id = f"call:{rel_file}:{call.line}:{call.method}:{call.path}"
+        call_node_map[(call.file, call.line, call.method, call.path)] = node_id
+        # Also index with relative file for flexible lookup
+        call_node_map[(rel_file, call.line, call.method, call.path)] = node_id
+
+        add_node(GraphNode(
+            id=node_id,
+            type="frontend_call",
+            label=f"{call.method} {call.path}",
+            sublabel=f"{rel_file}:{call.line}",
+            file=rel_file,
+            line=call.line,
+            source=call.source,
+            role="frontend",
+            metadata={
+                "method": call.method,
+                "path": call.path,
+                "request_type": call.request_type,
+                "response_type": call.response_type,
+                "path_param_types": call.path_param_types,
+                "raw_path_params": call.raw_path_params,
+            },
+            position={"x": 50.0, "y": y_call},
+        ))
+        y_call += 140.0
+
+    # 2. Frontend Schema Nodes
+    y_fe_schema = 60.0
+    for name, model in fe_models.items():
+        rel_file = _to_rel_path(model.file, root)
+        node_id = f"schema:fe:{name}:{rel_file}:{model.line}"
+        fe_schema_node_map[name] = node_id
+
+        add_node(GraphNode(
+            id=node_id,
+            type="schema_model",
+            label=name,
+            sublabel=f"TypeScript ({len(model.fields)} fields)",
+            file=rel_file,
+            line=model.line,
+            source=model.source,
+            role="frontend",
+            metadata={
+                "kind": "typescript_interface",
+                "fields": {fn: f.model_dump() for fn, f in model.fields.items()},
+            },
+            position={"x": 360.0, "y": y_fe_schema},
+        ))
+        y_fe_schema += 140.0
+
+    # 3. Backend Schema Nodes
+    y_be_schema = 60.0
+    for name, model in be_models.items():
+        rel_file = _to_rel_path(model.file, root)
+        node_id = f"schema:be:{name}:{rel_file}:{model.line}"
+        be_schema_node_map[name] = node_id
+
+        add_node(GraphNode(
+            id=node_id,
+            type="schema_model",
+            label=name,
+            sublabel=f"Pydantic ({len(model.fields)} fields)",
+            file=rel_file,
+            line=model.line,
+            source=model.source,
+            role="backend",
+            metadata={
+                "kind": "pydantic_model",
+                "fields": {fn: f.model_dump() for fn, f in model.fields.items()},
+            },
+            position={"x": 680.0, "y": y_be_schema},
+        ))
+        y_be_schema += 140.0
+
+    # 4. Backend Route Nodes
+    y_route = 60.0
+    for route in routes:
+        rel_file = _to_rel_path(route.file, root)
+        node_id = f"route:{rel_file}:{route.line}:{route.method}:{route.path}"
+        route_node_map[(route.file, route.line, route.method, route.path)] = node_id
+        route_node_map[(rel_file, route.line, route.method, route.path)] = node_id
+
+        add_node(GraphNode(
+            id=node_id,
+            type="backend_route",
+            label=f"{route.method} {route.path}",
+            sublabel=f"{rel_file}:{route.line}",
+            file=rel_file,
+            line=route.line,
+            source=route.source,
+            role="backend",
+            metadata={
+                "method": route.method,
+                "path": route.path,
+                "request_model": route.request_model,
+                "response_model": route.response_model,
+                "path_params": route.path_params,
+                "path_param_types": route.path_param_types,
+            },
+            position={"x": 1000.0, "y": y_route},
+        ))
+        y_route += 140.0
+
+    # 5. Schema to Schema references (nested models)
+    for model in fe_models.values():
+        p_id = fe_schema_node_map.get(model.name)
+        if not p_id:
+            continue
+        for field in model.fields.values():
+            if field.nested_model and field.nested_model in fe_schema_node_map:
+                c_id = fe_schema_node_map[field.nested_model]
+                add_edge(GraphEdge(
+                    id=f"edge:nested:{p_id}->{c_id}:{field.name}",
+                    source=p_id,
+                    target=c_id,
+                    type="references_model",
+                    label=f"field: {field.name}",
+                ))
+
+    for model in be_models.values():
+        p_id = be_schema_node_map.get(model.name)
+        if not p_id:
+            continue
+        for field in model.fields.values():
+            if field.nested_model and field.nested_model in be_schema_node_map:
+                c_id = be_schema_node_map[field.nested_model]
+                add_edge(GraphEdge(
+                    id=f"edge:nested:{p_id}->{c_id}:{field.name}",
+                    source=p_id,
+                    target=c_id,
+                    type="references_model",
+                    label=f"field: {field.name}",
+                ))
+
+    # 6. Call to Frontend Schema edges
+    for call in calls:
+        call_id = call_node_map.get((call.file, call.line, call.method, call.path))
+        if not call_id:
+            continue
+        if call.request_type and call.request_type in fe_schema_node_map:
+            s_id = fe_schema_node_map[call.request_type]
+            add_edge(GraphEdge(
+                id=f"edge:call_req:{call_id}->{s_id}",
+                source=call_id,
+                target=s_id,
+                type="uses_request_schema",
+                label="request payload",
+            ))
+        if call.response_type and call.response_type in fe_schema_node_map:
+            s_id = fe_schema_node_map[call.response_type]
+            add_edge(GraphEdge(
+                id=f"edge:call_res:{call_id}->{s_id}",
+                source=call_id,
+                target=s_id,
+                type="uses_response_schema",
+                label="response payload",
+            ))
+
+    # 7. Route to Backend Schema edges
+    for route in routes:
+        route_id = route_node_map.get((route.file, route.line, route.method, route.path))
+        if not route_id:
+            continue
+        if route.request_model and route.request_model in be_schema_node_map:
+            s_id = be_schema_node_map[route.request_model]
+            add_edge(GraphEdge(
+                id=f"edge:route_req:{route_id}->{s_id}",
+                source=route_id,
+                target=s_id,
+                type="uses_request_schema",
+                label="request body",
+            ))
+        if route.response_model and route.response_model in be_schema_node_map:
+            s_id = be_schema_node_map[route.response_model]
+            add_edge(GraphEdge(
+                id=f"edge:route_res:{route_id}->{s_id}",
+                source=route_id,
+                target=s_id,
+                type="uses_response_schema",
+                label="response model",
+            ))
+
+    # 8. Call to Route edges (verified relationships only)
+    route_norm_map: dict[tuple[str, str], list[ApiRoute]] = {}
+    for route in routes:
+        route_norm_map.setdefault((route.method, _normalise(route.path)), []).append(route)
+
+    # Map finding targets to flag mismatch edges
+    finding_call_paths = {(f.details.get("path") or "") for f in findings if f.details}
+
+    for call in calls:
+        call_id = call_node_map.get((call.file, call.line, call.method, call.path))
+        if not call_id:
+            continue
+        matches = route_norm_map.get((call.method, _normalise(call.path)), [])
+        for route in matches:
+            r_id = route_node_map.get((route.file, route.line, route.method, route.path))
+            if r_id:
+                has_finding = any(
+                    f.rule_id in {"API003", "API004", "API005", "API006", "API007", "API008", "API009"}
+                    and any(e.line == call.line for e in f.evidence if e.role == "frontend")
+                    for f in findings
+                )
+                add_edge(GraphEdge(
+                    id=f"edge:call_route:{call_id}->{r_id}",
+                    source=call_id,
+                    target=r_id,
+                    type="calls_route",
+                    label=f"{call.method} {call.path}",
+                    is_mismatch=has_finding,
+                ))
+
+        # Check for same path different method (API002)
+        if not matches:
+            same_path_routes = [r for r in routes if _normalise(r.path) == _normalise(call.path)]
+            for spr in same_path_routes:
+                r_id = route_node_map.get((spr.file, spr.line, spr.method, spr.path))
+                if r_id:
+                    add_edge(GraphEdge(
+                        id=f"edge:call_route_mismatch:{call_id}->{r_id}",
+                        source=call_id,
+                        target=r_id,
+                        type="calls_route",
+                        label="method mismatch",
+                        is_mismatch=True,
+                    ))
+
+    # 9. Finding Nodes and Issue Edges
+    y_finding = max(y_call, y_route, y_fe_schema, y_be_schema, 200.0) + 40.0
+    x_finding = 50.0
+
+    for idx, finding in enumerate(findings):
+        f_node_id = f"finding:{finding.id}"
+        finding.node_ids = [f_node_id]
+        finding.edge_ids = []
+
+        add_node(GraphNode(
+            id=f_node_id,
+            type="finding",
+            label=f"{finding.rule_id}: {finding.title}",
+            sublabel=f"{finding.severity.upper()} severity • {int(finding.confidence * 100)}% conf",
+            file=finding.evidence[0].file if finding.evidence else None,
+            line=finding.evidence[0].line if finding.evidence else None,
+            source=finding.evidence[0].source if finding.evidence else None,
+            severity=finding.severity,
+            role="shared",
+            metadata={
+                "rule_id": finding.rule_id,
+                "message": finding.message,
+                "recommendation": finding.recommendation,
+                "category": finding.category,
+                "details": finding.details or {},
+            },
+            position={"x": x_finding, "y": y_finding},
+        ))
+        x_finding += 340.0
+        if (idx + 1) % 3 == 0:
+            x_finding = 50.0
+            y_finding += 160.0
+
+        # Link finding node to verified evidence nodes
+        for ev in finding.evidence:
+            matched_node_id: str | None = None
+            if ev.role == "frontend":
+                # Find matching call node or schema node
+                for (cf, cl, cm, cp), nid in call_node_map.items():
+                    if cl == ev.line or _to_rel_path(cf, root) == ev.file:
+                        matched_node_id = nid
+                        break
+                if not matched_node_id:
+                    for sname, snid in fe_schema_node_map.items():
+                        m = fe_models.get(sname)
+                        if m and (m.line == ev.line or any(f.line == ev.line for f in m.fields.values())):
+                            matched_node_id = snid
+                            break
+            elif ev.role == "backend":
+                for (rf, rl, rm, rp), nid in route_node_map.items():
+                    if rl == ev.line or _to_rel_path(rf, root) == ev.file:
+                        matched_node_id = nid
+                        break
+                if not matched_node_id:
+                    for sname, snid in be_schema_node_map.items():
+                        m = be_models.get(sname)
+                        if m and (m.line == ev.line or any(f.line == ev.line for f in m.fields.values())):
+                            matched_node_id = snid
+                            break
+
+            if matched_node_id and matched_node_id in node_id_set:
+                edge_id = f"edge:finding:{f_node_id}->{matched_node_id}"
+                add_edge(GraphEdge(
+                    id=edge_id,
+                    source=f_node_id,
+                    target=matched_node_id,
+                    type="flags_issue",
+                    label=finding.rule_id,
+                    is_mismatch=True,
+                ))
+                if matched_node_id not in finding.node_ids:
+                    finding.node_ids.append(matched_node_id)
+                if edge_id not in finding.edge_ids:
+                    finding.edge_ids.append(edge_id)
+
+    return DependencyGraph(nodes=nodes, edges=edges)
