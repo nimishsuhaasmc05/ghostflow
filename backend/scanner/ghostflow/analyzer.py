@@ -543,6 +543,10 @@ def scan_project(
     from .frontend_diagnostics import analyze_frontend_diagnostics as _analyze_frontend
     findings = findings + _analyze_frontend(root)
 
+    # Backend static diagnostics (BE001)
+    from .backend_diagnostics import analyze_backend_diagnostics as _analyze_backend
+    findings = findings + _analyze_backend(root)
+
     # Optional OpenAPI Discovery & Cross-Validation
     spec_file: Path | None = None
     if openapi_path:
