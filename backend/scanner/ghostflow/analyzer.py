@@ -535,6 +535,10 @@ def scan_project(
 
     findings = analyze(calls, routes)
 
+    # Configuration analysis (CFG001, CFG002)
+    from .config_analyzer import analyze_config as _analyze_config
+    findings = findings + _analyze_config(root)
+
     # Optional OpenAPI Discovery & Cross-Validation
     spec_file: Path | None = None
     if openapi_path:
