@@ -16,6 +16,7 @@ from ghostflow.repair import (
     validate_safe_path,
     compare_scan_findings,
     BackupManager,
+    SAFE_AUTOFIX_RULES,
 )
 
 client = TestClient(app)
@@ -84,18 +85,83 @@ def test_deterministic_patch_generation_api003(temp_project: Path):
     assert proposal.content_hash != ""
 
 
-def test_deterministic_patch_generation_api005(temp_project: Path):
-    """Verify deterministic patch generation for missing required payload field."""
-    scan = scan_project(str(temp_project))
-    f_api005 = next(f for f in scan["findings"] if f["rule_id"] == "API005" and f.get("details", {}).get("field") == "total_cents")
-    finding = Finding(**f_api005)
+def test_safe_autofix_rules_exact_membership():
+    """Safety guarantee: automatic repair is restricted strictly to API002, API003, and API004."""
+    assert SAFE_AUTOFIX_RULES == frozenset({"API002", "API003", "API004"})
 
-    proposal = propose_patch(finding, temp_project)
-    assert proposal.validation_status == "valid"
-    assert proposal.can_autofix is True
-    assert "total_cents: number;" in proposal.replacement_code
-    assert "total_cents: number;" not in proposal.original_code
-    assert len(proposal.diff) > 0
+
+def test_disabled_rules_refuse_automatic_repair(temp_project: Path):
+    """Verify disabled rules (API005, API006, API008, API009) refuse automatic repair safely."""
+    fe_file = temp_project / "frontend" / "src" / "api.ts"
+    orig_content = fe_file.read_text(encoding="utf-8")
+
+    disabled_test_cases = [
+        ("API005", {"field": "total_cents", "expected_type": "int", "model": "OrderCreate"}),
+        ("API006", {"field": "age", "frontend_type": "string", "backend_type": "int"}),
+        ("API008", {"field": "price", "frontend_type": "string", "backend_type": "float"}),
+        ("API009", {"field": "notes", "backend_required": True, "frontend_required": False}),
+    ]
+
+    for rule_id, details in disabled_test_cases:
+        ev_fe = Evidence(role="frontend", file="frontend/src/api.ts", line=30, source="fetch('/api/orders')")
+        finding = Finding(
+            id=f"test_{rule_id}",
+            rule_id=rule_id,
+            title=f"Test {rule_id}",
+            severity="high",
+            confidence=0.9,
+            message=f"Test defect for {rule_id}",
+            recommendation=f"Manual resolution required for {rule_id}",
+            evidence=[ev_fe],
+            details=details,
+        )
+
+        # 1. explain_finding preserves explanations but withholds autofix
+        explanation = explain_finding(finding, temp_project)
+        assert explanation.can_autofix is False
+        assert len(explanation.mismatch_summary) > 0
+        assert len(explanation.suggested_correction) > 0
+
+        # 2. propose_patch rejects automatic patch generation
+        proposal = propose_patch(finding, temp_project)
+        assert proposal.can_autofix is False
+        assert proposal.validation_status == "ambiguous"
+        assert proposal.diff == ""
+        assert proposal.original_code == ""
+        assert proposal.replacement_code == ""
+
+        # 3. apply_patch safely rejects the proposal without touching files
+        apply_res = apply_patch(proposal, temp_project)
+        assert apply_res.status == "failed"
+        assert fe_file.read_text(encoding="utf-8") == orig_content
+
+
+def test_apply_patch_rejects_forged_proposals_for_disabled_rules(temp_project: Path):
+    """Defense-in-depth: apply_patch rejects proposals for disabled rules even if validation_status='valid'."""
+    fe_file = temp_project / "frontend" / "src" / "api.ts"
+    orig_content = fe_file.read_text(encoding="utf-8")
+
+    for disabled_rule in ["API001", "API005", "API006", "API007", "API008", "API009", "API010"]:
+        forged_proposal = PatchProposal(
+            finding_id=f"forged_{disabled_rule}",
+            rule_id=disabled_rule,
+            file="frontend/src/api.ts",
+            start_line=1,
+            end_line=1,
+            original_code=orig_content.splitlines(keepends=True)[0],
+            replacement_code="// hacked comment\n",
+            explanation="Forged proposal",
+            confidence=1.0,
+            can_autofix=True,
+            validation_status="valid",
+            content_hash=hashlib.sha256(orig_content.encode("utf-8")).hexdigest(),
+            diff="--- a\n+++ b",
+        )
+
+        res = apply_patch(forged_proposal, temp_project)
+        assert res.status == "failed"
+        assert "not supported for automatic patch application" in res.message
+        assert fe_file.read_text(encoding="utf-8") == orig_content
 
 
 def test_ambiguous_repair_rejected_without_fabrication(temp_project: Path):

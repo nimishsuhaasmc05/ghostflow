@@ -8,6 +8,7 @@ from .repair import (
     compare_scan_findings,
     BackupManager,
     BACKUP_ID_RE,
+    SAFE_AUTOFIX_RULES,
 )
 from .history import (
     save_scan,
@@ -36,6 +37,7 @@ __all__ = [
     "compare_scan_findings",
     "BackupManager",
     "BACKUP_ID_RE",
+    "SAFE_AUTOFIX_RULES",
     "save_scan",
     "list_scans",
     "get_scan",

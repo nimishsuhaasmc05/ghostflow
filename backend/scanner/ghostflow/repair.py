@@ -21,6 +21,7 @@ from .models import (
 from .compatibility import map_py_to_ts, are_types_compatible
 
 BACKUP_ID_RE = re.compile(r"^bk_\d{8}_\d{6}_[a-f0-9]{8}$")
+SAFE_AUTOFIX_RULES: frozenset[str] = frozenset({"API002", "API003", "API004"})
 
 
 def validate_safe_path(
@@ -191,7 +192,7 @@ def explain_finding(finding: Finding, root_path: Path | None = None) -> RepairEx
         actual = f"Frontend request interface omits '{field}'."
         correction = f"Add '{field}: {ts_type};' to the frontend request interface definition."
         why = f"Fulfills backend Pydantic validation requirements for '{model}', preventing runtime 422 validation errors."
-        can_autofix = True
+        can_autofix = False
 
     elif rule == "API006":
         field = details.get("field", "field")
@@ -203,7 +204,7 @@ def explain_finding(finding: Finding, root_path: Path | None = None) -> RepairEx
         actual = f"Frontend sends '{fe_type}'."
         correction = f"Update '{field}' in frontend request interface to '{ts_type}'."
         why = "Ensures JSON request payload deserializes cleanly into backend Pydantic model fields."
-        can_autofix = True
+        can_autofix = False
 
     elif rule == "API007":
         field = details.get("field", "field")
@@ -226,7 +227,7 @@ def explain_finding(finding: Finding, root_path: Path | None = None) -> RepairEx
         actual = f"Frontend expects '{fe_type}', backend returns '{be_type}'."
         correction = f"Update frontend response interface field '{field}' to '{ts_type}'."
         why = "Guarantees frontend TypeScript types accurately reflect the payload received over the wire."
-        can_autofix = True
+        can_autofix = False
 
     elif rule == "API009":
         field = details.get("field", "field")
@@ -235,7 +236,7 @@ def explain_finding(finding: Finding, root_path: Path | None = None) -> RepairEx
         actual = f"Field '{field}' optionality differs between frontend interface and backend schema."
         correction = f"Align optionality modifier ('?') or nullable union ('| null') for '{field}' in frontend interface."
         why = "Prevents null pointer exceptions in frontend and 422 errors on backend."
-        can_autofix = True
+        can_autofix = False
 
     elif rule == "API010":
         method = details.get("method", "HTTP")
@@ -295,8 +296,8 @@ def propose_patch(
     root = root_path.expanduser().resolve()
     explanation = explain_finding(finding, root)
 
-    # 1. Reject ambiguous or unsupported rules
-    if not explanation.can_autofix:
+    # 1. Reject ambiguous, unsupported, or disabled rules
+    if finding.rule_id not in SAFE_AUTOFIX_RULES or not explanation.can_autofix:
         return PatchProposal(
             finding_id=finding.id,
             rule_id=finding.rule_id,
@@ -795,6 +796,13 @@ def apply_patch(
         return RepairApplyResult(
             status="failed",
             message=f"Cannot apply proposal with validation status '{proposal.validation_status}'.",
+            file=proposal.file,
+        )
+
+    if proposal.rule_id not in SAFE_AUTOFIX_RULES:
+        return RepairApplyResult(
+            status="failed",
+            message=f"Rule '{proposal.rule_id}' is not supported for automatic patch application.",
             file=proposal.file,
         )
 
