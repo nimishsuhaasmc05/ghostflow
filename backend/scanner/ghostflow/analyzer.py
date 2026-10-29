@@ -18,6 +18,89 @@ def _normalise_file(filepath: str) -> str:
     return p.split("/")[-1] if "/" in p else p
 
 
+# Standard candidate prefixes for cross-layer prefix drift (INT001)
+_DEFAULT_PREFIXES: tuple[str, ...] = (
+    "/api/v1",
+    "/api/v2",
+    "/api",
+    "/v1",
+    "/v2",
+)
+
+
+def _get_candidate_prefixes(routes: list[ApiRoute]) -> list[str]:
+    """Collect standard and statically discovered backend router prefixes."""
+    prefixes = list(_DEFAULT_PREFIXES)
+    seen = set(prefixes)
+    for r in routes:
+        parts = [p for p in r.path.split("/") if p and not p.startswith("{")]
+        if len(parts) >= 2:
+            cand = f"/{parts[0]}/{parts[1]}"
+            if cand not in seen and len(cand) <= 30:
+                seen.add(cand)
+                prefixes.append(cand)
+        if len(parts) >= 1:
+            cand = f"/{parts[0]}"
+            if cand not in seen and len(cand) <= 20:
+                seen.add(cand)
+                prefixes.append(cand)
+    prefixes.sort(key=lambda p: (len(p.split("/")), len(p)), reverse=True)
+    return prefixes
+
+
+def _find_prefix_drift_match(
+    call: ApiCall, routes: list[ApiRoute]
+) -> tuple[ApiRoute, str, str] | None:
+    """Find an unambiguous prefix drift match for call against routes.
+
+    Returns (matching_route, prefix, direction) or None.
+    Directions: 'frontend_has_prefix' or 'backend_has_prefix'.
+    """
+    call_norm = _normalise(call.path)
+    prefixes = _get_candidate_prefixes(routes)
+
+    candidates: list[tuple[str, ApiRoute, str, str]] = []
+
+    for prefix in prefixes:
+        # Direction 1: frontend_has_prefix (call has prefix, route does not)
+        stripped: str | None = None
+        if call_norm == prefix:
+            stripped = "/"
+        elif call_norm.startswith(prefix + "/"):
+            stripped = call_norm[len(prefix):]
+
+        if stripped:
+            matching_routes = [
+                r for r in routes
+                if r.method == call.method and _normalise(r.path) == stripped
+            ]
+            for r in matching_routes:
+                candidates.append((_normalise(r.path), r, prefix, "frontend_has_prefix"))
+
+        # Direction 2: backend_has_prefix (call lacks prefix, route has it)
+        target = (prefix + call_norm) if call_norm != "/" else prefix
+        matching_routes = [
+            r for r in routes
+            if r.method == call.method and _normalise(r.path) == target
+        ]
+        for r in matching_routes:
+            candidates.append((_normalise(r.path), r, prefix, "backend_has_prefix"))
+
+    if not candidates:
+        return None
+
+    # Ambiguity check: all candidates must point to the same target route shape and direction
+    distinct_target_shapes = {c[0] for c in candidates}
+    distinct_directions = {c[3] for c in candidates}
+
+    if len(distinct_target_shapes) > 1 or len(distinct_directions) > 1:
+        # Multiple different routes or conflicting directions -> ambiguous, do not emit INT001
+        return None
+
+    best = candidates[0]
+    return (best[1], best[2], best[3])
+
+
 def _compare_request_fields(
     fe_fields: dict[str, SchemaField],
     be_fields: dict[str, SchemaField],
@@ -359,33 +442,99 @@ def analyze(calls: list[ApiCall], routes: list[ApiRoute]) -> list[Finding]:
                 evidence = [call_evidence] + [Evidence(role="backend", file=r.file, line=r.line, source=r.source) for r in same_path]
                 conf = 0.94
                 cat = "Routing"
+                fid = hashlib.sha1(f"{rule}:{_normalise_file(call.file)}:{call.method}:{_normalise(call.path)}".encode()).hexdigest()[:12]
+                findings.append(Finding(
+                    id=fid,
+                    rule_id=rule,
+                    title=title,
+                    severity=severity,
+                    confidence=conf,
+                    category=cat,
+                    message=message,
+                    recommendation=recommendation,
+                    evidence=evidence,
+                    details={
+                        "frontend_method": call.method,
+                        "path": call.path,
+                        "normalized_path": _normalise(call.path),
+                    },
+                ))
             else:
-                title = "No matching backend route"
-                rule = "API001"
-                message = f"No backend route was found for {call.method} {call.path}."
-                recommendation = "Confirm the URL and method, account for any router prefix, or implement the missing backend endpoint."
-                severity = "high"
-                evidence = [call_evidence]
-                conf = 0.86
-                cat = "Routing"
-
-            fid = hashlib.sha1(f"{rule}:{_normalise_file(call.file)}:{call.method}:{_normalise(call.path)}".encode()).hexdigest()[:12]
-            findings.append(Finding(
-                id=fid,
-                rule_id=rule,
-                title=title,
-                severity=severity,
-                confidence=conf,
-                category=cat,
-                message=message,
-                recommendation=recommendation,
-                evidence=evidence,
-                details={
-                    "frontend_method": call.method,
-                    "path": call.path,
-                    "normalized_path": _normalise(call.path),
-                },
-            ))
+                drift_match = _find_prefix_drift_match(call, routes)
+                if drift_match:
+                    route, prefix, direction = drift_match
+                    rule = "INT001"
+                    title = "API base path prefix drift"
+                    severity = "high"
+                    conf = 0.90
+                    cat = "Integration"
+                    if direction == "frontend_has_prefix":
+                        message = (
+                            f"Frontend calls {call.method} '{call.path}', but matching backend route is declared at "
+                            f"'{route.path}' without base prefix '{prefix}'."
+                        )
+                    else:
+                        message = (
+                            f"Frontend calls {call.method} '{call.path}', but matching backend route is declared at "
+                            f"'{route.path}' with base prefix '{prefix}'."
+                        )
+                    recommendation = (
+                        f"Align the frontend request path or backend router mount prefix so that base prefix '{prefix}' "
+                        f"is consistent across both layers."
+                    )
+                    evidence = [
+                        call_evidence,
+                        Evidence(role="backend", file=route.file, line=route.line, source=route.source),
+                    ]
+                    fid = hashlib.sha1(
+                        f"{rule}:{_normalise_file(call.file)}:{_normalise_file(route.file)}:{call.method}:{_normalise(call.path)}:{_normalise(route.path)}".encode()
+                    ).hexdigest()[:12]
+                    findings.append(Finding(
+                        id=fid,
+                        rule_id=rule,
+                        title=title,
+                        severity=severity,
+                        confidence=conf,
+                        category=cat,
+                        message=message,
+                        recommendation=recommendation,
+                        evidence=evidence,
+                        details={
+                            "frontend_method": call.method,
+                            "frontend_path": call.path,
+                            "backend_path": route.path,
+                            "prefix": prefix,
+                            "direction": direction,
+                            "normalized_frontend_path": _normalise(call.path),
+                            "normalized_backend_path": _normalise(route.path),
+                        },
+                    ))
+                else:
+                    title = "No matching backend route"
+                    rule = "API001"
+                    message = f"No backend route was found for {call.method} {call.path}."
+                    recommendation = "Confirm the URL and method, account for any router prefix, or implement the missing backend endpoint."
+                    severity = "high"
+                    evidence = [call_evidence]
+                    conf = 0.86
+                    cat = "Routing"
+                    fid = hashlib.sha1(f"{rule}:{_normalise_file(call.file)}:{call.method}:{_normalise(call.path)}".encode()).hexdigest()[:12]
+                    findings.append(Finding(
+                        id=fid,
+                        rule_id=rule,
+                        title=title,
+                        severity=severity,
+                        confidence=conf,
+                        category=cat,
+                        message=message,
+                        recommendation=recommendation,
+                        evidence=evidence,
+                        details={
+                            "frontend_method": call.method,
+                            "path": call.path,
+                            "normalized_path": _normalise(call.path),
+                        },
+                    ))
             continue
 
         for route in matches:

@@ -249,6 +249,18 @@ def explain_finding(finding: Finding, root_path: Path | None = None) -> RepairEx
         why = "Eliminates route shadowing and non-deterministic routing behavior."
         can_autofix = False
 
+    elif rule == "INT001":
+        prefix = details.get("prefix", "")
+        direction = details.get("direction", "")
+        fe_path = details.get("frontend_path", "")
+        be_path = details.get("backend_path", "")
+        summary = f"API base path prefix drift: frontend path '{fe_path}' differs from backend route '{be_path}' by prefix '{prefix}'."
+        expected = "Consistent base prefix across frontend API clients and backend route registrations."
+        actual = f"Prefix '{prefix}' is {'present in frontend but missing in backend' if direction == 'frontend_has_prefix' else 'present in backend but missing in frontend'}."
+        correction = "Align frontend client baseURL or backend router mount prefix."
+        why = "Resolves 404 routing errors caused by mismatched base path prefixes."
+        can_autofix = False
+
     else:
         summary = finding.message
         expected = "Contract match across frontend and backend layers."
