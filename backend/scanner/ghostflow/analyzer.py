@@ -539,6 +539,10 @@ def scan_project(
     from .config_analyzer import analyze_config as _analyze_config
     findings = findings + _analyze_config(root)
 
+    # Frontend static diagnostics (FE001)
+    from .frontend_diagnostics import analyze_frontend_diagnostics as _analyze_frontend
+    findings = findings + _analyze_frontend(root)
+
     # Optional OpenAPI Discovery & Cross-Validation
     spec_file: Path | None = None
     if openapi_path:

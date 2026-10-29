@@ -26,6 +26,7 @@ from .openapi import (
     extract_openapi_operations,
     cross_validate_openapi,
 )
+from .frontend_diagnostics import analyze_frontend_diagnostics
 
 __all__ = [
     "scan_project",
@@ -50,6 +51,7 @@ __all__ = [
     "safe_load_spec",
     "extract_openapi_operations",
     "cross_validate_openapi",
+    "analyze_frontend_diagnostics",
 ]
 
 
