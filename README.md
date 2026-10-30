@@ -45,24 +45,26 @@ GhostFlow is an evidence-backed, local-first API contract analyzer and repair as
              +----------------------+       +----------------------+       +----------------------+
 ```
 
-### Supported Detection Rules
+### Supported Detection Rules (21 Rules Across 5 Categories)
 
-#### Core Static Analysis Rules (API001 – API010)
-| Rule ID | Severity | Description | Autofixable |
-| :--- | :--- | :--- | :---: |
-| **API001** | High | No matching backend route for frontend API call | No (Ambiguous) |
-| **API002** | High | HTTP method mismatch (e.g., `GET` vs `POST`) | Yes |
-| **API003** | Medium | Path parameter name mismatch (e.g., `{userId}` vs `{user_id}`) | Yes |
-| **API004** | High | Path parameter type mismatch (e.g., `string` vs `int`) | Yes |
-| **API005** | High | Request payload missing required backend field | Yes |
-| **API006** | High | Request payload field type mismatch | Yes |
-| **API007** | High | Response model missing field expected by frontend | Yes |
-| **API008** | High | Response field type mismatch | Yes |
-| **API009** | Medium | Optionality or nullability mismatch | Yes |
-| **API010** | Medium | Duplicate backend route declarations | No (Ambiguous) |
+GhostFlow implements **21 deterministic diagnostic rules** covering API contracts, OpenAPI cross-validation, environment configuration, frontend/backend local imports, and cross-layer integration drift:
 
-#### OpenAPI Cross-Validation Rules (OAS001 – OAS006)
-When an OpenAPI spec is provided or auto-detected, GhostFlow cross-validates it as secondary contract evidence:
+#### 1. Core API Contract Rules (API001 – API010)
+| Rule ID | Severity | Description | Autofixable | Category |
+| :--- | :--- | :--- | :---: | :--- |
+| **API001** | High | No matching backend route for frontend API call | No (Diagnostic-only) | Missing Route |
+| **API002** | High | HTTP method mismatch (e.g. `GET` vs `POST`) | **Yes** | Method Mismatch |
+| **API003** | Medium | Path parameter name mismatch (e.g. `{userId}` vs `{user_id}`) | **Yes** | Path Parameter |
+| **API004** | High | Path parameter type mismatch (e.g. `string` vs `int`) | **Yes** | Path Parameter |
+| **API005** | High | Request body payload structure mismatch | No (Diagnostic-only) | Schema Drift |
+| **API006** | High | Request payload missing required backend field | No (Diagnostic-only) | Schema Drift |
+| **API007** | High | Request payload field type mismatch | No (Diagnostic-only) | Schema Drift |
+| **API008** | High | Response model missing field expected by frontend | No (Diagnostic-only) | Schema Drift |
+| **API009** | Medium | Response field type, optionality, or nullability mismatch | No (Diagnostic-only) | Schema Drift |
+| **API010** | Medium | Duplicate backend route declarations | No (Diagnostic-only) | Ambiguous Route |
+
+#### 2. OpenAPI Cross-Validation Rules (OAS001 – OAS006)
+When an OpenAPI specification is provided or auto-detected, GhostFlow cross-validates it as secondary contract evidence (all diagnostic-only):
 - **OAS001**: Undocumented backend route (in backend code, missing from specification).
 - **OAS002**: Phantom backend route (in specification, missing from backend implementation).
 - **OAS003**: OpenAPI HTTP method mismatch against backend route.
@@ -70,9 +72,34 @@ When an OpenAPI spec is provided or auto-detected, GhostFlow cross-validates it 
 - **OAS005**: Request schema discrepancy between specification and backend Pydantic model.
 - **OAS006**: Response schema discrepancy between specification and backend model.
 
+#### 3. Configuration Diagnostics (CFG001 – CFG002)
+- **CFG001**: Environment variable declaration drift (detects keys accessed via `process.env` or `os.environ` absent from `.env.example`).
+- **CFG002**: Hardcoded development URL (`http://localhost:...` or `http://127.0.0.1:...`) in frontend application source code.
+
+#### 4. Local Import Diagnostics (FE001 & BE001)
+- **FE001**: Unresolved frontend local import (broken relative path, missing file, or case-sensitivity mismatch in JS/TS).
+- **BE001**: Unresolved local Python import (missing package, missing submodule, or missing `__init__.py`).
+
+#### 5. Cross-Layer Integration Diagnostics (INT001)
+- **INT001**: API base path prefix drift (detects when frontend call paths and backend routes differ only by a common prefix like `/api`, `/api/v1`, `/v1`).
+
+---
+
+### Strict Automatic Repair Allowlist
+
+To protect codebase integrity and prevent accidental code corruption, GhostFlow strictly separates diagnostic rules from automatic repair generation:
+- **Exact Allowlist**: `SAFE_AUTOFIX_RULES = frozenset({"API002", "API003", "API004"})`.
+- **Diagnostic-Only Rules**: All other 18 rules (`API001`, `API005`–`API010`, `OAS001`–`OAS006`, `CFG001`, `CFG002`, `FE001`, `BE001`, `INT001`) provide actionable human-readable explanations, evidence snippets, and recommendations, but **never generate automatic patches**.
+- **Enforced Boundary**: The backend repair endpoint (`POST /api/repair/apply`) rejects any proposal outside `SAFE_AUTOFIX_RULES` with `HTTP 400 Bad Request`.
+
 ---
 
 ## Security & Privacy Design
+
+> [!CAUTION]
+> **CRITICAL SECURITY NOTICE — LOCALHOST-ONLY EXECUTION**
+> GhostFlow's backend contains file modification and patch rollback endpoints (`/api/repair/apply`, `/api/repair/rollback`) designed solely for local developer workstation use with explicit human approval.
+> The backend server **MUST REMAIN BOUND TO `127.0.0.1` (localhost)** and **MUST NOT BE PUBLICLY EXPOSED** to the internet, 0.0.0.0, or untrusted shared networks without an authenticated reverse proxy.
 
 GhostFlow is engineered from the ground up for strict privacy and local execution:
 
@@ -375,14 +402,14 @@ python scripts/demo_walkthrough.py
 
 ## Running the Complete Test Suites
 
-### 1. Complete Python Test Suite (136 Tests across 16 Test Files)
-Runs rule tests, AST extractors, graph generator, repair engine, history DB, OpenAPI validators, and standalone CLI:
+### 1. Complete Python Test Suite (258 Tests across 17 Test Files)
+Runs rule tests, AST extractors, graph generator, provenance verification, repair safety, history DB lifecycle, OpenAPI validators, HTTP integration tests, and standalone CLI:
 ```bash
 pytest -v
 ```
 
-### 2. Frontend Unit & Component Tests (38 Tests across 5 Test Files)
-Runs Vitest unit tests for components, error boundaries, graph views, and diff viewer:
+### 2. Frontend Unit & Component Tests (47 Tests across 6 Test Files)
+Runs Vitest unit and integration tests for components, error boundaries, request timeouts, offline backend handling, health status monitoring, graph views, and diff viewer:
 ```bash
 cd frontend
 npm run test

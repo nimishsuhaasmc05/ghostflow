@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -22,7 +22,9 @@ import {
   Wrench,
 } from 'lucide-react';
 import {
+  ApiError,
   applyPatch,
+  checkHealth,
   deleteScanHistory,
   explainFinding,
   getScanHistory,
@@ -87,6 +89,31 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
   const [error, setError] = useState('');
   const [filter, setFilter] = useState<FilterType>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('split');
+  const isMountedRef = useRef(true);
+
+  // Backend Health Monitoring
+  const [backendHealth, setBackendHealth] = useState<'checking' | 'connected' | 'disconnected'>('checking');
+  const [backendHealthMsg, setBackendHealthMsg] = useState<string>('');
+
+  async function verifyBackendHealth() {
+    setBackendHealth('checking');
+    setBackendHealthMsg('');
+    try {
+      if (typeof checkHealth === 'function') {
+        await checkHealth();
+        if (isMountedRef.current) {
+          setBackendHealth('connected');
+        }
+      } else if (isMountedRef.current) {
+        setBackendHealth('connected');
+      }
+    } catch (err) {
+      if (isMountedRef.current) {
+        setBackendHealth('disconnected');
+        setBackendHealthMsg(err instanceof Error ? err.message : 'Backend scanner offline');
+      }
+    }
+  }
 
   // Scan History State
   const [historyList, setHistoryList] = useState<ScanHistorySummary[]>([]);
@@ -120,16 +147,27 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
     setHistoryError('');
     try {
       const items = await listScanHistory();
-      setHistoryList(items);
+      if (isMountedRef.current) {
+        setHistoryList(items);
+      }
     } catch (err) {
-      setHistoryError(err instanceof Error ? err.message : 'Failed to query scan history');
+      if (isMountedRef.current) {
+        setHistoryError(err instanceof Error ? err.message : 'Failed to query scan history');
+      }
     } finally {
-      setHistoryLoading(false);
+      if (isMountedRef.current) {
+        setHistoryLoading(false);
+      }
     }
   }
 
   useEffect(() => {
+    isMountedRef.current = true;
+    void verifyBackendHealth();
     void loadHistoryList();
+    return () => {
+      isMountedRef.current = false;
+    };
   }, []);
 
   async function handleOpenHistoryScan(scanId: string) {
@@ -212,6 +250,7 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
       const result = (openapiPath.trim() || !autoDetectOpenapi)
         ? await scanProject(path, openapiPath.trim() || undefined, autoDetectOpenapi)
         : await scanProject(path);
+      setBackendHealth('connected');
       setReport(result);
       setActiveScanId(result.scan_id ?? null);
       setActiveScanTimestamp(result.timestamp ?? null);
@@ -230,7 +269,18 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
       setSelectedNode(null);
       void loadHistoryList();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Unknown scan error');
+      const msg = e instanceof Error ? e.message : 'Unknown scan error';
+      setError(msg);
+      if (
+        (typeof ApiError === 'function' && e instanceof ApiError && (e.isOffline || e.isTimeout)) ||
+        msg.includes('unavailable') ||
+        msg.includes('unreachable') ||
+        msg.includes('Failed to fetch') ||
+        msg.includes('timed out')
+      ) {
+        setBackendHealth('disconnected');
+        setBackendHealthMsg(msg);
+      }
     } finally {
       setLoading(false);
     }
@@ -353,7 +403,32 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
           <div className="breadcrumb">
             Workspace <span>/</span> <b>{viewMode === 'history' ? 'Scan History' : viewMode === 'graph' ? 'Root-Cause Graph' : viewMode === 'list' ? 'API Contracts' : 'Overview'}</b>
           </div>
-          <div className="local-pill"><span /> LOCAL ENVIRONMENT</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div
+              className={`health-pill ${backendHealth}`}
+              data-testid="backend-health-pill"
+              title={backendHealthMsg || `Backend: ${backendHealth}`}
+            >
+              <span className={`health-dot ${backendHealth}`} />
+              <b>Backend:</b>{' '}
+              {backendHealth === 'connected'
+                ? 'Connected'
+                : backendHealth === 'disconnected'
+                ? 'Disconnected'
+                : 'Checking…'}
+              {backendHealth === 'disconnected' && (
+                <button
+                  type="button"
+                  className="health-retry-btn"
+                  onClick={() => void verifyBackendHealth()}
+                  aria-label="Retry backend connection"
+                >
+                  <RefreshCw size={11} /> Retry
+                </button>
+              )}
+            </div>
+            <div className="local-pill"><span /> LOCAL ENVIRONMENT</div>
+          </div>
         </header>
 
         <section className="content">

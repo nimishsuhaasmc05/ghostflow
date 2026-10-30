@@ -12,20 +12,30 @@ import {
   mockRollbackResult,
 } from './mockData';
 
-vi.mock('../api', () => ({
-  scanProject: vi.fn(),
-  explainFinding: vi.fn(),
-  proposePatch: vi.fn(),
-  applyPatch: vi.fn(),
-  rollbackPatch: vi.fn(),
-  listScanHistory: vi.fn(),
-  getScanHistory: vi.fn(),
-  deleteScanHistory: vi.fn(),
-}));
+vi.mock('../api', () => {
+  class ApiError extends Error {
+    isOffline?: boolean;
+    isTimeout?: boolean;
+    isCancelled?: boolean;
+  }
+  return {
+    ApiError,
+    checkHealth: vi.fn(),
+    scanProject: vi.fn(),
+    explainFinding: vi.fn(),
+    proposePatch: vi.fn(),
+    applyPatch: vi.fn(),
+    rollbackPatch: vi.fn(),
+    listScanHistory: vi.fn(),
+    getScanHistory: vi.fn(),
+    deleteScanHistory: vi.fn(),
+  };
+});
 
 describe('Dashboard Component Automated Test Suite', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    (api.checkHealth as any).mockResolvedValue({ status: 'ok', service: 'ghostflow-local-scanner' });
     (api.explainFinding as any).mockResolvedValue(mockExplanation);
     (api.proposePatch as any).mockResolvedValue(mockValidProposal);
     (api.listScanHistory as any).mockResolvedValue([]);

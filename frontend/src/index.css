@@ -226,6 +226,82 @@ button, input, select, textarea {
   letter-spacing: 0.8px;
 }
 
+.health-pill {
+  border-radius: 20px;
+  padding: 6px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 10px 'DM Mono', monospace;
+  letter-spacing: 0.8px;
+  transition: all 0.2s ease;
+}
+
+.health-pill.connected {
+  border: 1px solid #2d3a2b;
+  color: #bce98d;
+  background: #151e16;
+}
+
+.health-pill.disconnected {
+  border: 1px solid #4a2828;
+  color: #fca5a5;
+  background: #231414;
+}
+
+.health-pill.checking {
+  border: 1px solid #3b3b44;
+  color: #cbd5e1;
+  background: #18181f;
+}
+
+.health-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.health-dot.connected {
+  background: #b9f36b;
+  box-shadow: 0 0 10px #b9f36980;
+}
+
+.health-dot.disconnected {
+  background: #ef4444;
+  box-shadow: 0 0 10px #ef444480;
+}
+
+.health-dot.checking {
+  background: #94a3b8;
+  box-shadow: 0 0 8px #94a3b880;
+  animation: pulse-dot 1.5s infinite;
+}
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 1; }
+}
+
+.health-retry-btn {
+  background: transparent;
+  border: 1px solid #6b3535;
+  color: #fca5a5;
+  border-radius: 12px;
+  padding: 2px 7px;
+  font: 9px 'DM Mono', monospace;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  margin-left: 4px;
+  transition: background 0.15s ease;
+}
+
+.health-retry-btn:hover {
+  background: #451a1a;
+}
+
 /* Main Dashboard Page Container */
 .content {
   max-width: 1440px;
