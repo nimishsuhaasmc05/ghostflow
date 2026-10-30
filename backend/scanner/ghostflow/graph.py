@@ -258,20 +258,23 @@ def build_dependency_graph(
     for route in routes:
         route_norm_map.setdefault((route.method, _normalise(route.path)), []).append(route)
 
-    # Map finding targets to flag mismatch edges
-    finding_call_paths = {(f.details.get("path") or "") for f in findings if f.details}
-
     for call in calls:
         call_id = call_node_map.get((call.file, call.line, call.method, call.path))
         if not call_id:
             continue
+        call_rel_file = _to_rel_path(call.file, root)
         matches = route_norm_map.get((call.method, _normalise(call.path)), [])
         for route in matches:
             r_id = route_node_map.get((route.file, route.line, route.method, route.path))
             if r_id:
                 has_finding = any(
                     f.rule_id in {"API003", "API004", "API005", "API006", "API007", "API008", "API009"}
-                    and any(e.line == call.line for e in f.evidence if e.role == "frontend")
+                    and any(
+                        e.role == "frontend"
+                        and e.line == call.line
+                        and _to_rel_path(e.file, root) == call_rel_file
+                        for e in f.evidence
+                    )
                     for f in findings
                 )
                 add_edge(GraphEdge(
@@ -298,6 +301,35 @@ def build_dependency_graph(
                         is_mismatch=True,
                     ))
 
+            # Check for INT001 prefix drift
+            int001_findings = [
+                f for f in findings
+                if f.rule_id == "INT001"
+                and any(
+                    e.role == "frontend"
+                    and e.line == call.line
+                    and _to_rel_path(e.file, root) == call_rel_file
+                    for e in f.evidence
+                )
+            ]
+            for f in int001_findings:
+                be_ev = next((e for e in f.evidence if e.role == "backend"), None)
+                if be_ev:
+                    be_ev_rel = _to_rel_path(be_ev.file, root)
+                    for r in routes:
+                        if r.line == be_ev.line and _to_rel_path(r.file, root) == be_ev_rel:
+                            r_id = route_node_map.get((r.file, r.line, r.method, r.path))
+                            if r_id:
+                                prefix = f.details.get("prefix", "") if f.details else ""
+                                add_edge(GraphEdge(
+                                    id=f"edge:call_route_prefix_drift:{call_id}->{r_id}",
+                                    source=call_id,
+                                    target=r_id,
+                                    type="calls_route",
+                                    label=f"prefix drift ({prefix})" if prefix else "prefix drift",
+                                    is_mismatch=True,
+                                ))
+
     # 9. Finding Nodes and Issue Edges
     y_finding = max(y_call, y_route, y_fe_schema, y_be_schema, 200.0) + 40.0
     x_finding = 50.0
@@ -307,12 +339,14 @@ def build_dependency_graph(
         finding.node_ids = [f_node_id]
         finding.edge_ids = []
 
+        first_ev_file = _to_rel_path(finding.evidence[0].file, root) if finding.evidence else None
+
         add_node(GraphNode(
             id=f_node_id,
             type="finding",
             label=f"{finding.rule_id}: {finding.title}",
             sublabel=f"{finding.severity.upper()} severity • {int(finding.confidence * 100)}% conf",
-            file=finding.evidence[0].file if finding.evidence else None,
+            file=first_ev_file,
             line=finding.evidence[0].line if finding.evidence else None,
             source=finding.evidence[0].source if finding.evidence else None,
             severity=finding.severity,
@@ -331,32 +365,78 @@ def build_dependency_graph(
             x_finding = 50.0
             y_finding += 160.0
 
-        # Link finding node to verified evidence nodes
+        # Link finding node to verified evidence nodes using strict provenance
         for ev in finding.evidence:
+            ev_rel_file = _to_rel_path(ev.file, root)
             matched_node_id: str | None = None
+
             if ev.role == "frontend":
-                # Find matching call node or schema node
-                for (cf, cl, cm, cp), nid in call_node_map.items():
-                    if cl == ev.line or _to_rel_path(cf, root) == ev.file:
-                        matched_node_id = nid
+                file_calls = [c for c in calls if _to_rel_path(c.file, root) == ev_rel_file]
+                # 1. Exact file and line match
+                for c in file_calls:
+                    if c.line == ev.line:
+                        matched_node_id = call_node_map.get((c.file, c.line, c.method, c.path))
                         break
+
+                # 2. Verified relationship metadata in finding details
+                if not matched_node_id and finding.details and file_calls:
+                    fe_method = (finding.details.get("frontend_method") or finding.details.get("method") or "").upper()
+                    fe_path = finding.details.get("frontend_path") or finding.details.get("path") or ""
+                    if fe_method and fe_path:
+                        for c in file_calls:
+                            if c.method.upper() == fe_method and (_normalise(c.path) == _normalise(fe_path) or c.path == fe_path):
+                                matched_node_id = call_node_map.get((c.file, c.line, c.method, c.path))
+                                break
+
+                # 3. Check frontend schemas in same file
                 if not matched_node_id:
                     for sname, snid in fe_schema_node_map.items():
                         m = fe_models.get(sname)
-                        if m and (m.line == ev.line or any(f.line == ev.line for f in m.fields.values())):
-                            matched_node_id = snid
-                            break
+                        if m and _to_rel_path(m.file, root) == ev_rel_file:
+                            if m.line == ev.line or any(f.line == ev.line for f in m.fields.values()):
+                                matched_node_id = snid
+                                break
+                            if finding.details and (
+                                finding.details.get("model") == sname
+                                or finding.details.get("request_type") == sname
+                                or finding.details.get("response_type") == sname
+                            ):
+                                matched_node_id = snid
+                                break
+
             elif ev.role == "backend":
-                for (rf, rl, rm, rp), nid in route_node_map.items():
-                    if rl == ev.line or _to_rel_path(rf, root) == ev.file:
-                        matched_node_id = nid
+                file_routes = [r for r in routes if _to_rel_path(r.file, root) == ev_rel_file]
+                # 1. Exact file and line match
+                for r in file_routes:
+                    if r.line == ev.line:
+                        matched_node_id = route_node_map.get((r.file, r.line, r.method, r.path))
                         break
+
+                # 2. Verified relationship metadata in finding details
+                if not matched_node_id and finding.details and file_routes:
+                    be_method = (finding.details.get("method") or finding.details.get("frontend_method") or "").upper()
+                    be_path = finding.details.get("backend_path") or finding.details.get("path") or ""
+                    if be_method and be_path:
+                        for r in file_routes:
+                            if r.method.upper() == be_method and (_normalise(r.path) == _normalise(be_path) or r.path == be_path):
+                                matched_node_id = route_node_map.get((r.file, r.line, r.method, r.path))
+                                break
+
+                # 3. Check backend schemas in same file
                 if not matched_node_id:
                     for sname, snid in be_schema_node_map.items():
                         m = be_models.get(sname)
-                        if m and (m.line == ev.line or any(f.line == ev.line for f in m.fields.values())):
-                            matched_node_id = snid
-                            break
+                        if m and _to_rel_path(m.file, root) == ev_rel_file:
+                            if m.line == ev.line or any(f.line == ev.line for f in m.fields.values()):
+                                matched_node_id = snid
+                                break
+                            if finding.details and (
+                                finding.details.get("model") == sname
+                                or finding.details.get("request_model") == sname
+                                or finding.details.get("response_model") == sname
+                            ):
+                                matched_node_id = snid
+                                break
 
             if matched_node_id and matched_node_id in node_id_set:
                 edge_id = f"edge:finding:{f_node_id}->{matched_node_id}"
