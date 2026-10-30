@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Code2,
   FileCode2,
+  FolderPlus,
   FolderSearch,
   GitBranch,
   History,
@@ -19,6 +20,7 @@ import {
   ShieldCheck,
   Sparkles,
   Split,
+  StopCircle,
   Wrench,
 } from 'lucide-react';
 import {
@@ -35,6 +37,14 @@ import {
 } from './api';
 import { GraphView } from './GraphView';
 import { HistoryView } from './HistoryView';
+import { ProjectConnect } from './ProjectConnect';
+import {
+  CATEGORIES,
+  CATEGORY_ORDER,
+  getFindingCategory,
+  countFindingsByCategory,
+  type FindingCategory,
+} from './categories';
 import type {
   Finding,
   GraphNode,
@@ -94,6 +104,29 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
   // Backend Health Monitoring
   const [backendHealth, setBackendHealth] = useState<'checking' | 'connected' | 'disconnected'>('checking');
   const [backendHealthMsg, setBackendHealthMsg] = useState<string>('');
+
+  // Project Connection & Multi-Category Dashboard State
+  const [showConnectModal, setShowConnectModal] = useState(false);
+  const [isReadOnlyRepo, setIsReadOnlyRepo] = useState(false);
+  const [categoryFilter, setCategoryFilter] = useState<'all' | FindingCategory>('all');
+  const [scanStage, setScanStage] = useState<'idle' | 'validating' | 'analyzing' | 'completed'>('idle');
+  const [scanElapsedSeconds, setScanElapsedSeconds] = useState(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setInterval> | undefined;
+    if (loading) {
+      setScanElapsedSeconds(0);
+      timer = setInterval(() => {
+        setScanElapsedSeconds((s) => s + 1);
+      }, 1000);
+    } else {
+      setScanElapsedSeconds(0);
+    }
+    return () => {
+      if (timer) clearInterval(timer);
+    };
+  }, [loading]);
 
   async function verifyBackendHealth() {
     setBackendHealth('checking');
@@ -241,20 +274,40 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
     void loadRepairData(f);
   }
 
-  async function runScan(path = projectPath) {
+  function cancelScan() {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    setLoading(false);
+    setScanStage('idle');
+    setError('Scan was cancelled.');
+  }
+
+  async function runScan(
+    path = projectPath,
+    customOpenapiPath = openapiPath,
+    customAutoDetect = autoDetectOpenapi,
+    isReadOnly = isReadOnlyRepo
+  ) {
     setLoading(true);
+    setScanStage('validating');
     setError('');
     setIsHistorical(false);
+    setIsReadOnlyRepo(isReadOnly);
     setSelectedDisagreement(null);
+    abortControllerRef.current = new AbortController();
+
     try {
-      const result = (openapiPath.trim() || !autoDetectOpenapi)
-        ? await scanProject(path, openapiPath.trim() || undefined, autoDetectOpenapi)
+      setScanStage('analyzing');
+      const result = (customOpenapiPath.trim() || !customAutoDetect)
+        ? await scanProject(path, customOpenapiPath.trim() || undefined, customAutoDetect)
         : await scanProject(path);
       setBackendHealth('connected');
       setReport(result);
       setActiveScanId(result.scan_id ?? null);
       setActiveScanTimestamp(result.timestamp ?? null);
       setFindingGroup('source');
+      setScanStage('completed');
       if (result.findings.length > 0) {
         handleSelectFinding(result.findings[0]);
       } else {
@@ -269,8 +322,14 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
       setSelectedNode(null);
       void loadHistoryList();
     } catch (e) {
+      if (e instanceof Error && e.name === 'AbortError') {
+        setError('Scan was cancelled.');
+        setScanStage('idle');
+        return;
+      }
       const msg = e instanceof Error ? e.message : 'Unknown scan error';
       setError(msg);
+      setScanStage('idle');
       if (
         (typeof ApiError === 'function' && e instanceof ApiError && (e.isOffline || e.isTimeout)) ||
         msg.includes('unavailable') ||
@@ -346,10 +405,29 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
   const mediumCount = report?.findings.filter((f) => f.severity === 'medium').length ?? 0;
   const schemaCount = report?.findings.filter((f) => f.category?.includes('Schema')).length ?? 0;
 
+  const categoryCounts = useMemo(() => {
+    return report ? countFindingsByCategory(report.findings) : {
+      frontend: 0,
+      backend: 0,
+      api: 0,
+      configuration: 0,
+      integration: 0,
+      build: 0,
+    };
+  }, [report]);
+
   const filteredFindings = (report?.findings ?? []).filter((f) => {
-    if (filter === 'high') return f.severity === 'high';
-    if (filter === 'medium') return f.severity === 'medium';
-    if (filter === 'schema') return f.category?.includes('Schema');
+    // 1. Severity filter
+    if (filter === 'high' && f.severity !== 'high') return false;
+    if (filter === 'medium' && f.severity !== 'medium') return false;
+    if (filter === 'schema' && !f.category?.includes('Schema')) return false;
+
+    // 2. Category filter
+    if (categoryFilter !== 'all') {
+      const cat = getFindingCategory(f);
+      if (cat !== categoryFilter) return false;
+    }
+
     return true;
   });
 
@@ -404,6 +482,20 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
             Workspace <span>/</span> <b>{viewMode === 'history' ? 'Scan History' : viewMode === 'graph' ? 'Root-Cause Graph' : viewMode === 'list' ? 'API Contracts' : 'Overview'}</b>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            {isReadOnlyRepo && (
+              <span className="badge-readonly" title="Remote or external repository analyzed in read-only sandbox">
+                <ShieldCheck size={11} style={{ marginRight: 4 }} /> READ-ONLY SANDBOX
+              </span>
+            )}
+            <button
+              type="button"
+              className="btn-connect-project"
+              onClick={() => setShowConnectModal(true)}
+              title="Connect a local project or GitHub repository"
+            >
+              <FolderPlus size={13} />
+              <span>Connect Project</span>
+            </button>
             <div
               className={`health-pill ${backendHealth}`}
               data-testid="backend-health-pill"
@@ -506,7 +598,15 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
                 </label>
               </div>
             </div>
-            <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center' }}>
+              <button
+                type="button"
+                className="demo-link"
+                style={{ color: '#00f0ff', borderColor: 'rgba(0, 240, 255, 0.35)' }}
+                onClick={() => setShowConnectModal(true)}
+              >
+                <FolderPlus size={13} /> Connect / Browse Codebases <ArrowUpRight size={13} />
+              </button>
               <button className="demo-link" onClick={() => { setProjectPath(DEMO_PATH); void runScan(DEMO_PATH); }}>
                 Run demo project <ArrowUpRight size={13} />
               </button>
@@ -514,6 +614,29 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
                 Run unfamiliar project test <ArrowUpRight size={13} />
               </button>
             </div>
+            {loading && (
+              <div className="scan-progress-strip" role="status" aria-label="Scan in progress" style={{ marginTop: 16 }}>
+                <div className="scan-progress-left">
+                  <div className="scan-progress-spinner" />
+                  <div className="scan-progress-text">
+                    <b>
+                      {scanStage === 'validating'
+                        ? 'Validating codebase boundaries...'
+                        : 'Analyzing AST calls, routes & schemas...'}
+                    </b>
+                    <span>Processing {projectPath} ({scanElapsedSeconds}s elapsed)</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn-cancel-scan"
+                  onClick={cancelScan}
+                  aria-label="Cancel scan"
+                >
+                  <StopCircle size={14} style={{ marginRight: 4 }} /> Cancel Scan
+                </button>
+              </div>
+            )}
             {error && <div className="error"><AlertTriangle size={16} />{error}</div>}
           </div>
 
@@ -628,6 +751,31 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
                   <small>Parameter / optionality mismatch</small>
                   <ShieldAlert size={18} className="metric-icon" />
                 </div>
+              </div>
+
+              {/* Multi-Category Dashboard Matrix */}
+              <div className="category-matrix-strip" role="region" aria-label="Defects by category">
+                {CATEGORY_ORDER.map((catKey) => {
+                  const meta = CATEGORIES[catKey];
+                  const count = categoryCounts[catKey];
+                  const isActive = categoryFilter === catKey;
+                  return (
+                    <button
+                      key={catKey}
+                      type="button"
+                      className={`category-card ${count > 0 ? 'has-findings' : ''} ${isActive ? 'active' : ''}`}
+                      style={{ '--cat-accent': meta.accentColor } as React.CSSProperties}
+                      onClick={() => setCategoryFilter(isActive ? 'all' : catKey)}
+                      aria-label={`${meta.label}: ${count} defects`}
+                    >
+                      <div className="category-card-top">
+                        <span>{meta.shortLabel}</span>
+                        <span style={{ color: meta.accentColor }}>●</span>
+                      </div>
+                      <div className="category-card-num">{count}</div>
+                    </button>
+                  );
+                })}
               </div>
 
               {/* Interactive Dependency Graph View (Visible in split & graph modes) */}
@@ -751,6 +899,30 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
                       </div>
                     ) : (
                       <>
+                        <div className="category-filter-bar" role="group" aria-label="Filter by category">
+                          <button
+                            type="button"
+                            className={`cat-filter-btn ${categoryFilter === 'all' ? 'active' : ''}`}
+                            onClick={() => setCategoryFilter('all')}
+                          >
+                            All Categories <span className="cat-filter-count">{report.findings.length}</span>
+                          </button>
+                          {CATEGORY_ORDER.map((catKey) => {
+                            const meta = CATEGORIES[catKey];
+                            const count = categoryCounts[catKey];
+                            return (
+                              <button
+                                key={catKey}
+                                type="button"
+                                className={`cat-filter-btn ${categoryFilter === catKey ? 'active' : ''}`}
+                                onClick={() => setCategoryFilter(catKey)}
+                              >
+                                {meta.shortLabel} <span className="cat-filter-count">{count}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+
                         <div className="filter-tabs" role="tablist" aria-label="Filter findings">
                           <button
                             className={`filter-tab ${filter === 'all' ? 'active' : ''}`}
@@ -786,26 +958,30 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
                           </div>
                         ) : (
                           <div className="finding-list">
-                            {filteredFindings.map((f) => (
-                              <button
-                                key={f.id}
-                                className={`finding ${selectedFinding?.id === f.id && !selectedNode ? 'selected' : ''}`}
-                                onClick={() => handleSelectFinding(f)}
-                              >
-                                <div className={`finding-symbol ${f.severity}`}><AlertTriangle size={17} /></div>
-                                <div className="finding-copy">
-                                  <div className="finding-meta">
-                                    <span>{f.rule_id}</span>
-                                    {f.category && <span className="category-pill">{f.category}</span>}
-                                    <span className={`severity ${f.severity}`}>{f.severity}</span>
+                            {filteredFindings.map((f) => {
+                              const cat = getFindingCategory(f);
+                              const catMeta = CATEGORIES[cat];
+                              return (
+                                <button
+                                  key={f.id}
+                                  className={`finding ${selectedFinding?.id === f.id && !selectedNode ? 'selected' : ''}`}
+                                  onClick={() => handleSelectFinding(f)}
+                                >
+                                  <div className={`finding-symbol ${f.severity}`}><AlertTriangle size={17} /></div>
+                                  <div className="finding-copy">
+                                    <div className="finding-meta">
+                                      <span>{f.rule_id}</span>
+                                      <span className={`category-pill badge-cat-${cat}`}>{catMeta.shortLabel}</span>
+                                      <span className={`severity ${f.severity}`}>{f.severity}</span>
+                                    </div>
+                                    <b>{f.title}</b>
+                                    <p>{f.message}</p>
+                                    <span className="confidence">{Math.round(f.confidence * 100)}% confidence</span>
                                   </div>
-                                  <b>{f.title}</b>
-                                  <p>{f.message}</p>
-                                  <span className="confidence">{Math.round(f.confidence * 100)}% confidence</span>
-                                </div>
-                                <ArrowUpRight size={16} className="finding-arrow" />
-                              </button>
-                            ))}
+                                  <ArrowUpRight size={16} className="finding-arrow" />
+                                </button>
+                              );
+                            })}
                           </div>
                         )}
                       </>
@@ -1180,10 +1356,15 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
                                   <button
                                     className="btn-apply"
                                     onClick={handleApplyPatch}
-                                    disabled={applyLoading}
+                                    disabled={applyLoading || isReadOnlyRepo}
+                                    title={isReadOnlyRepo ? 'Automatic patch repair is disabled for read-only sandboxed repositories.' : undefined}
                                   >
                                     <CheckCircle2 size={15} />
-                                    {applyLoading ? 'Applying & re-scanning…' : 'Approve & apply patch'}
+                                    {applyLoading
+                                      ? 'Applying & re-scanning…'
+                                      : isReadOnlyRepo
+                                      ? 'Read-Only (Repairs Disabled)'
+                                      : 'Approve & apply patch'}
                                   </button>
                                   <button
                                     className="btn-recheck"
@@ -1337,6 +1518,21 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
       )}
     </section>
       </main>
+
+      {showConnectModal && (
+        <ProjectConnect
+          currentPath={projectPath}
+          onSelectProject={(selectedPath, customOpenapi, customAutoDetect, isReadOnly) => {
+            setProjectPath(selectedPath);
+            if (customOpenapi !== undefined) setOpenapiPath(customOpenapi);
+            if (customAutoDetect !== undefined) setAutoDetectOpenapi(customAutoDetect);
+            setIsReadOnlyRepo(Boolean(isReadOnly));
+            setShowConnectModal(false);
+            void runScan(selectedPath, customOpenapi, customAutoDetect, Boolean(isReadOnly));
+          }}
+          onClose={() => setShowConnectModal(false)}
+        />
+      )}
     </div>
   );
 }

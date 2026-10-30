@@ -206,3 +206,31 @@ export type RollbackResult = {
   file: string;
   verification?: VerificationReport | null;
 };
+
+export type FindingCategory =
+  | 'frontend'
+  | 'backend'
+  | 'api'
+  | 'configuration'
+  | 'integration'
+  | 'build';
+
+export type GitHubValidateResponse = {
+  valid: boolean;
+  owner?: string | null;
+  repo?: string | null;
+  normalized_url?: string | null;
+  is_read_only: boolean;
+  message: string;
+  suggested_local_path?: string | null;
+  can_scan_immediately: boolean;
+};
+
+export type SampleProject = {
+  id: string;
+  name: string;
+  path: string;
+  description: string;
+  stack: string;
+  has_openapi: boolean;
+};

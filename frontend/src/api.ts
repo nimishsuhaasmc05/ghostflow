@@ -1,9 +1,11 @@
 import type {
   Finding,
+  GitHubValidateResponse,
   PatchProposal,
   RepairApplyResult,
   RepairExplanation,
   RollbackResult,
+  SampleProject,
   ScanComparisonResult,
   ScanHistoryDetail,
   ScanHistorySummary,
@@ -129,6 +131,7 @@ export async function scanProject(
   openapiPath?: string,
   autoDetectOpenapi: boolean = true,
   timeoutMs: number = DEFAULT_TIMEOUT_MS,
+  signal?: AbortSignal,
 ): Promise<ScanReport> {
   const response = await safeFetch(
     `${API_BASE}/api/scan`,
@@ -140,6 +143,7 @@ export async function scanProject(
         openapi_path: openapiPath ? openapiPath.trim() : null,
         auto_detect_openapi: autoDetectOpenapi,
       }),
+      signal,
     },
     timeoutMs,
   );
@@ -268,4 +272,27 @@ export async function compareScanHistory(
   url.searchParams.set('newer_scan_id', newerScanId);
   const response = await safeFetch(url.toString(), {}, timeoutMs);
   return handleResponse<ScanComparisonResult>(response, 'Failed to compare scans');
+}
+
+export async function validateGitHubRepo(
+  repoUrl: string,
+  timeoutMs: number = DEFAULT_TIMEOUT_MS,
+): Promise<GitHubValidateResponse> {
+  const response = await safeFetch(
+    `${API_BASE}/api/projects/validate-github`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ repo_url: repoUrl }),
+    },
+    timeoutMs,
+  );
+  return handleResponse<GitHubValidateResponse>(response, 'Failed to validate GitHub repository');
+}
+
+export async function getSampleProjects(
+  timeoutMs: number = DEFAULT_TIMEOUT_MS,
+): Promise<SampleProject[]> {
+  const response = await safeFetch(`${API_BASE}/api/projects/sample-list`, {}, timeoutMs);
+  return handleResponse<SampleProject[]>(response, 'Failed to load sample projects');
 }

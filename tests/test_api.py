@@ -529,3 +529,44 @@ def test_api_history_client_lifecycle_persistence(tmp_path: Path, monkeypatch):
     # End Client 3 lifecycle
     del client_3
 
+
+def test_api_get_sample_projects():
+    res = client.get("/api/projects/sample-list")
+    assert res.status_code == 200
+    samples = res.json()
+    assert len(samples) >= 5
+    sample_ids = [s["id"] for s in samples]
+    assert "demo-project" in sample_ids
+    assert "ecommerce-app" in sample_ids
+    assert "cloud-platform-portal" in sample_ids
+    assert "independent-telehealth-portal" in sample_ids
+    assert "unfamiliar-project-test" in sample_ids
+
+
+def test_api_validate_github_valid_url():
+    res = client.post("/api/projects/validate-github", json={
+        "repo_url": "https://github.com/hcp-uw/react-fastapi-starter-template"
+    })
+    assert res.status_code == 200
+    data = res.json()
+    assert data["valid"] is True
+    assert data["owner"] == "hcp-uw"
+    assert data["repo"] == "react-fastapi-starter-template"
+    assert data["is_read_only"] is True
+    assert "react-fastapi-starter-template" in data["normalized_url"]
+
+
+def test_api_validate_github_invalid_url():
+    # Not a github URL
+    res = client.post("/api/projects/validate-github", json={
+        "repo_url": "https://gitlab.com/some-org/some-repo"
+    })
+    assert res.status_code == 400
+    assert "Invalid GitHub repository URL" in res.json()["detail"]
+
+    # Random string
+    res2 = client.post("/api/projects/validate-github", json={
+        "repo_url": "not-even-a-url"
+    })
+    assert res2.status_code == 400
+

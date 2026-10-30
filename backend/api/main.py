@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -70,9 +71,130 @@ class CompareRequest(BaseModel):
     newer_scan_id: str = Field(min_length=8, max_length=64)
 
 
+class GitHubValidateRequest(BaseModel):
+    repo_url: str = Field(min_length=1, max_length=500)
+
+
+class GitHubValidateResponse(BaseModel):
+    valid: bool
+    owner: str | None = None
+    repo: str | None = None
+    normalized_url: str | None = None
+    is_read_only: bool = True
+    message: str
+    suggested_local_path: str | None = None
+    can_scan_immediately: bool = False
+
+
+class SampleProject(BaseModel):
+    id: str
+    name: str
+    path: str
+    description: str
+    stack: str
+    has_openapi: bool = False
+
+
+GITHUB_REPO_RE = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$")
+
+
 @app.get("/api/health")
 def health():
     return {"status": "ok", "service": "ghostflow-local-scanner"}
+
+
+@app.get("/api/projects/sample-list", response_model=list[SampleProject])
+def get_sample_projects():
+    """Return available sample and benchmark fixtures that can be scanned locally."""
+    return [
+        SampleProject(
+            id="demo-project",
+            name="Demo Project (Starter)",
+            path="./fixtures/demo-project",
+            description="Reference React + FastAPI project with intentional method and parameter drift.",
+            stack="React / TS + FastAPI / Pydantic",
+            has_openapi=False,
+        ),
+        SampleProject(
+            id="ecommerce-app",
+            name="Ecommerce Application",
+            path="./fixtures/ecommerce-app",
+            description="Multi-service retail scenario with cart method and path parameter mismatches.",
+            stack="React + Axios + FastAPI",
+            has_openapi=False,
+        ),
+        SampleProject(
+            id="cloud-platform-portal",
+            name="Cloud Platform Portal",
+            path="./fixtures/cloud-platform-portal",
+            description="Deployment orchestration portal with complex Pydantic request/response schemas.",
+            stack="React + TypeScript + FastAPI",
+            has_openapi=True,
+        ),
+        SampleProject(
+            id="independent-telehealth-portal",
+            name="Telehealth Portal",
+            path="./fixtures/independent-telehealth-portal",
+            description="Healthcare portal with Literal and Union type constraints across layers.",
+            stack="React + TypeScript + FastAPI",
+            has_openapi=True,
+        ),
+        SampleProject(
+            id="unfamiliar-project-test",
+            name="Unfamiliar Project Benchmark",
+            path="./fixtures/unfamiliar-project-test",
+            description="Complex synthetic project for testing unfamiliar codebases with zero prior schema hints.",
+            stack="React + Vite + FastAPI",
+            has_openapi=False,
+        ),
+    ]
+
+
+@app.post("/api/projects/validate-github", response_model=GitHubValidateResponse)
+def validate_github_repository(request: GitHubValidateRequest):
+    """Validate a public GitHub repository URL, enforce read-only boundary, and detect existing local clone."""
+    url = request.repo_url.strip()
+    match = GITHUB_REPO_RE.match(url)
+    if not match:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid GitHub repository URL. Must be in the format: https://github.com/owner/repository"
+        )
+    owner, repo_name = match.group(1), match.group(2)
+    normalized_url = f"https://github.com/{owner}/{repo_name}"
+
+    # Search for an already-cloned local copy in external_repos or fixtures
+    suggested_path: str | None = None
+    can_scan = False
+    possible_dirs = [
+        Path.cwd().parent / "external_repos" / repo_name,
+        Path.cwd() / "external_repos" / repo_name,
+        Path.cwd() / "fixtures" / repo_name,
+    ]
+    for p in possible_dirs:
+        try:
+            if p.is_dir():
+                suggested_path = str(p.resolve())
+                can_scan = True
+                break
+        except Exception:
+            pass
+
+    msg = (
+        f"Public repository '{owner}/{repo_name}' connected (read-only mode). "
+        + ("Local clone detected and ready for isolated scanning." if can_scan else "To scan, ensure the repository is cloned locally in an allowed workspace directory.")
+    )
+
+    return GitHubValidateResponse(
+        valid=True,
+        owner=owner,
+        repo=repo_name,
+        normalized_url=normalized_url,
+        is_read_only=True,
+        can_scan_immediately=can_scan,
+        suggested_local_path=suggested_path,
+        message=msg,
+    )
 
 
 @app.post("/api/scan")

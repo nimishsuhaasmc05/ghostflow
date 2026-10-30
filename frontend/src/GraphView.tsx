@@ -1,4 +1,4 @@
-import React, { useMemo, useEffect } from 'react';
+import { useMemo, useEffect, useState } from 'react';
 import {
   ReactFlow,
   Background,
@@ -16,8 +16,10 @@ import {
 import '@xyflow/react/dist/style.css';
 import {
   AlertTriangle,
+  Box,
   Layers,
 } from 'lucide-react';
+import { ArchitectureCanvas3D } from './ArchitectureCanvas3D';
 import type { DependencyGraph, Finding, GraphNode } from './types';
 
 // Custom Node for Frontend API Calls
@@ -128,6 +130,7 @@ export function GraphView({
   onSelectFinding,
   findings,
 }: GraphViewProps) {
+  const [viewDimension, setViewDimension] = useState<'2d' | '3d'>('2d');
   // Compute highlighted IDs based on selected finding
   const highlightedNodeIds = useMemo(() => {
     if (!selectedFinding) {
@@ -233,42 +236,82 @@ export function GraphView({
           <div className="legend-item"><span className="legend-dot dot-finding" /> Issue / Finding</div>
           <div className="legend-item"><span className="legend-dot dot-mismatch" /> Mismatch Path</div>
         </div>
-        {selectedFinding && (
-          <div className="active-finding-pill">
-            <AlertTriangle size={13} />
-            <span>Path: {selectedFinding.rule_id}</span>
-            <button onClick={() => onSelectFinding(null)} title="Clear selection">×</button>
+
+        <div className="graph-toolbar-right">
+          <div className="graph-view-toggle" role="group" aria-label="Graph visualization mode">
+            <button
+              type="button"
+              className={`btn-dim-toggle ${viewDimension === '2d' ? 'active' : ''}`}
+              onClick={() => setViewDimension('2d')}
+              title="2D Flow Graph"
+            >
+              <Layers size={13} />
+              <span>2D Flow</span>
+            </button>
+            <button
+              type="button"
+              className={`btn-dim-toggle ${viewDimension === '3d' ? 'active' : ''}`}
+              onClick={() => setViewDimension('3d')}
+              title="3D WebGL Architecture Space"
+            >
+              <Box size={13} />
+              <span>3D Orbit</span>
+            </button>
           </div>
-        )}
+
+          {selectedFinding && (
+            <div className="active-finding-pill">
+              <AlertTriangle size={13} />
+              <span>Path: {selectedFinding.rule_id}</span>
+              <button onClick={() => onSelectFinding(null)} title="Clear selection">×</button>
+            </div>
+          )}
+        </div>
       </div>
 
-      <ReactFlow
-        nodes={nodes}
-        edges={edges}
-        onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
-        onNodeClick={handleNodeClick}
-        onPaneClick={handlePaneClick}
-        nodeTypes={nodeTypes}
-        fitView
-        minZoom={0.2}
-        maxZoom={1.5}
-        attributionPosition="bottom-left"
-      >
-        <Background color="#1a2433" gap={20} size={1} />
-        <Controls className="rf-controls-custom" />
-        <MiniMap
-          className="rf-minimap-custom"
-          nodeColor={(n) => {
-            if (n.type === 'frontend_call') return '#5891f5';
-            if (n.type === 'backend_route') return '#9cdb48';
-            if (n.type === 'schema_model') return '#aa82ff';
-            if (n.type === 'finding') return '#ff6b4a';
-            return '#334455';
+      {viewDimension === '3d' ? (
+        <ArchitectureCanvas3D
+          graph={graph}
+          selectedNodeId={selectedNode?.id || (selectedFinding ? `finding:${selectedFinding.id}` : null)}
+          onSelectNode={(n) => {
+            onSelectNode(n);
+            if (n.type === 'finding') {
+              const findingId = n.metadata.finding_id || n.id.replace('finding:', '');
+              const match = findings.find((f) => f.id === findingId || `finding:${f.id}` === n.id);
+              if (match) onSelectFinding(match);
+            }
           }}
-          maskColor="rgba(8, 12, 18, 0.75)"
+          findings={findings}
         />
-      </ReactFlow>
+      ) : (
+        <ReactFlow
+          nodes={nodes}
+          edges={edges}
+          onNodesChange={onNodesChange}
+          onEdgesChange={onEdgesChange}
+          onNodeClick={handleNodeClick}
+          onPaneClick={handlePaneClick}
+          nodeTypes={nodeTypes}
+          fitView
+          minZoom={0.2}
+          maxZoom={1.5}
+          attributionPosition="bottom-left"
+        >
+          <Background color="#1a2433" gap={20} size={1} />
+          <Controls className="rf-controls-custom" />
+          <MiniMap
+            className="rf-minimap-custom"
+            nodeColor={(n) => {
+              if (n.type === 'frontend_call') return '#5891f5';
+              if (n.type === 'backend_route') return '#9cdb48';
+              if (n.type === 'schema_model') return '#aa82ff';
+              if (n.type === 'finding') return '#ff6b4a';
+              return '#334455';
+            }}
+            maskColor="rgba(8, 12, 18, 0.75)"
+          />
+        </ReactFlow>
+      )}
     </div>
   );
 }
