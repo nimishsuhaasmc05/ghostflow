@@ -263,3 +263,82 @@ def create_user():
     # The two valid routes should match cleanly with no false API001
     matched_paths = {f.details.get('path') for f in findings if f.details}
     assert '/api/users' not in matched_paths
+
+
+def test_extracts_dynamic_template_expressions_and_request_wrapper(tmp_path: Path):
+    """Verify extraction of dynamic template expressions, ${API_URL} templates, dynamic fetch(url), and request wrapper."""
+    client_file = tmp_path / 'request.ts'
+    client_file.write_text("""
+import { config } from './config';
+
+// Reusable request wrapper with dynamic template
+export async function request(options: { method?: string; url: string; data?: any }) {
+    const finalUrl = `${config.BASE}${options.url}`;
+    return fetch(finalUrl, {
+        method: options.method || 'GET',
+        body: options.data ? JSON.stringify(options.data) : undefined,
+    });
+}
+""", encoding='utf-8')
+
+    service_file = tmp_path / 'usersService.ts'
+    service_file.write_text("""
+import { request } from './request';
+
+const API_URL = "http://localhost:8000/api";
+
+function buildDynamicUrl(endpoint: string): string {
+    return '/api/custom/' + endpoint + '?t=' + Date.now();
+}
+
+export async function getUsers() {
+    return request({ method: 'GET', url: '/users' });
+}
+
+export async function getUser(userId: string) {
+    // ${API_URL}/users/${userId}
+    return fetch(`${API_URL}/users/${userId}`, { method: 'GET' });
+}
+
+export async function getWithConventionPrefix(userId: string) {
+    // Convention prefix without local constant
+    return fetch(`${BASE_URL}/users/${userId}`, { method: 'GET' });
+}
+
+export async function dynamicFetch(segment: string) {
+    const url = buildDynamicUrl(segment);
+    return fetch(url);
+}
+
+export async function dynamicConfigCall(path: string) {
+    return fetch(`${config.BASE}${path}`);
+}
+""", encoding='utf-8')
+
+    calls = extract_frontend_calls(tmp_path)
+    assert len(calls) >= 5
+
+    # 1. `${config.BASE}${path}` and `fetch(finalUrl)` and `fetch(url)` must be marked dynamic and NOT suppressed
+    dynamic_calls = [c for c in calls if c.is_dynamic]
+    assert len(dynamic_calls) >= 2, "Dynamic calls must be retained in extraction results"
+    for dc in dynamic_calls:
+        assert dc.path == "<unresolved>"
+        assert dc.line > 0
+        assert dc.file.endswith(('.ts', '.tsx', '.js', '.jsx'))
+
+    # 2. `${API_URL}/users/${userId}` with constant defined resolves to `/api/users/{userId}`
+    defined_prefix_call = next((c for c in calls if c.path == '/api/users/{userId}'), None)
+    assert defined_prefix_call is not None, f"Expected /api/users/{{userId}}, found paths: {[c.path for c in calls]}"
+    assert defined_prefix_call.is_dynamic is False
+    assert 'userId' in defined_prefix_call.raw_path_params
+
+    # 3. `${BASE_URL}/users/${userId}` with convention prefix resolves to `/users/{userId}`
+    convention_call = next((c for c in calls if c.path == '/users/{userId}'), None)
+    assert convention_call is not None, f"Expected /users/{{userId}}, found paths: {[c.path for c in calls]}"
+    assert convention_call.is_dynamic is False
+    assert 'userId' in convention_call.raw_path_params
+
+    # 4. Service call using reusable wrapper `request({ method: 'GET', url: '/users' })`
+    wrapper_service_call = next((c for c in calls if c.path == '/users' and c.method == 'GET'), None)
+    assert wrapper_service_call is not None, f"Expected /users service call, found paths: {[c.path for c in calls]}"
+    assert wrapper_service_call.is_dynamic is False

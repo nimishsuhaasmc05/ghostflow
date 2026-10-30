@@ -424,7 +424,7 @@ def analyze(calls: list[ApiCall], routes: list[ApiRoute]) -> list[Finding]:
 
     # 2. Check each frontend call against backend routes
     for call in calls:
-        if getattr(call, "is_dynamic", False) or call.path == "<unresolved>" or not call.path.startswith("/"):
+        if getattr(call, "is_dynamic", False) or call.path == "<unresolved>" or not call.path.startswith("/") or "${" in call.path:
             continue
         key = (call.method, _normalise(call.path))
         matches = route_groups.get(key, [])

@@ -351,7 +351,11 @@ def _extract_constants(content: str) -> dict[str, str]:
 
     # 1. Simple string literals: const BASE = '/api' or const HOST = "http://localhost:8000"
     for m in re.finditer(r"(?:export\s+)?(?:const|let|var)\s+([A-Za-z0-9_$]+)\s*=\s*(['\"`])([^'\"`]*)\2", clean):
-        constants[m.group(1)] = m.group(3)
+        val = m.group(3)
+        # Backtick template strings containing ${...} are not simple literals and must be resolved in step 2
+        if m.group(2) == "`" and "${" in val:
+            continue
+        constants[m.group(1)] = val
 
     # 2. Iteratively resolve constants defined via concatenation or other constants
     for _ in range(3):
@@ -464,6 +468,10 @@ def _resolve_url_expression(expr: str, constants: dict[str, str]) -> tuple[str, 
     # 3. Known constant identifier: e.g. USERS_URL
     if expr in constants:
         val = constants[expr]
+        if val.startswith("`") and val.endswith("`"):
+            return _resolve_url_expression(val, constants)
+        if "${" in val:
+            return _resolve_url_expression(f"`{val}`", constants)
         val_clean = re.sub(r"^https?://[^/]+", "", val)
         path = _normalise_path(val_clean)
         params = TEMPLATE_PARAM_RE.findall(val_clean)
