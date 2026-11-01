@@ -20,7 +20,7 @@ import {
   Layers,
 } from 'lucide-react';
 import { ArchitectureCanvas3D } from './ArchitectureCanvas3D';
-import type { DependencyGraph, Finding, GraphNode } from './types';
+import type { DependencyGraph, Finding, GraphNode, RootCauseCandidate } from './types';
 
 // Custom Node for Frontend API Calls
 function CallNodeComponent({ data, selected }: NodeProps) {
@@ -106,33 +106,84 @@ function FindingNodeComponent({ data, selected }: NodeProps) {
   );
 }
 
+// Custom Node for Root Cause Candidates
+function RootCauseNodeComponent({ data, selected }: NodeProps) {
+  const node = data.node as GraphNode;
+  const isHighlighted = Boolean(data.isHighlighted);
+  const state = String(node.metadata?.state || 'CONFIRMED');
+  const stateClass = state === 'CONFIRMED' ? 'badge-confirmed' : state === 'LIKELY' ? 'badge-likely' : 'badge-possible';
+
+  return (
+    <div className={`rf-node rf-root-cause-node ${selected ? 'rf-selected' : ''} ${isHighlighted ? 'rf-highlighted' : ''}`}>
+      <Handle type="target" position={Position.Top} className="rf-handle" />
+      <div className="rf-node-top">
+        <span className={`rf-badge ${stateClass}`}>{state}</span>
+        <span className="rf-node-role rc-role">ROOT CAUSE</span>
+      </div>
+      <div className="rf-node-title" title={node.label}>{node.label}</div>
+      <div className="rf-node-sub">{node.sublabel}</div>
+      <Handle type="source" position={Position.Bottom} className="rf-handle" />
+    </div>
+  );
+}
+
+// Custom Node for Affected Component Files
+function ComponentFileNodeComponent({ data, selected }: NodeProps) {
+  const node = data.node as GraphNode;
+  const isHighlighted = Boolean(data.isHighlighted);
+
+  return (
+    <div className={`rf-node rf-file-node ${selected ? 'rf-selected' : ''} ${isHighlighted ? 'rf-highlighted' : ''}`}>
+      <Handle type="target" position={Position.Top} className="rf-handle" />
+      <div className="rf-node-top">
+        <span className="rf-badge badge-file">COMPONENT</span>
+        <Box size={13} className="rf-file-icon" />
+      </div>
+      <div className="rf-node-title" title={node.label}>{node.label}</div>
+      <div className="rf-node-sub">{node.sublabel}</div>
+      <Handle type="source" position={Position.Bottom} className="rf-handle" />
+    </div>
+  );
+}
+
 const nodeTypes = {
   frontend_call: CallNodeComponent,
   backend_route: RouteNodeComponent,
   schema_model: SchemaNodeComponent,
   finding: FindingNodeComponent,
+  root_cause: RootCauseNodeComponent,
+  component_file: ComponentFileNodeComponent,
 };
 
 interface GraphViewProps {
   graph: DependencyGraph;
   selectedFinding: Finding | null;
+  selectedRootCause?: RootCauseCandidate | null;
   selectedNode: GraphNode | null;
   onSelectNode: (node: GraphNode | null) => void;
   onSelectFinding: (finding: Finding | null) => void;
+  onSelectRootCause?: (rc: RootCauseCandidate | null) => void;
   findings: Finding[];
 }
 
 export function GraphView({
   graph,
   selectedFinding,
+  selectedRootCause = null,
   selectedNode,
   onSelectNode,
   onSelectFinding,
+  onSelectRootCause,
   findings,
 }: GraphViewProps) {
   const [viewDimension, setViewDimension] = useState<'2d' | '3d'>('2d');
-  // Compute highlighted IDs based on selected finding
+  // Compute highlighted IDs based on selected root cause or finding
   const highlightedNodeIds = useMemo(() => {
+    if (selectedRootCause) {
+      const set = new Set<string>(selectedRootCause.node_ids || []);
+      set.add(`root_cause:${selectedRootCause.id}`);
+      return set;
+    }
     if (!selectedFinding) {
       if (selectedNode) return new Set([selectedNode.id]);
       return new Set<string>();
@@ -140,17 +191,25 @@ export function GraphView({
     const set = new Set<string>(selectedFinding.node_ids || []);
     set.add(`finding:${selectedFinding.id}`);
     return set;
-  }, [selectedFinding, selectedNode]);
+  }, [selectedRootCause, selectedFinding, selectedNode]);
 
   const highlightedEdgeIds = useMemo(() => {
+    if (selectedRootCause) {
+      return new Set<string>(selectedRootCause.edge_ids || []);
+    }
     if (!selectedFinding) return new Set<string>();
     return new Set<string>(selectedFinding.edge_ids || []);
-  }, [selectedFinding]);
+  }, [selectedRootCause, selectedFinding]);
 
   // Transform graph.nodes to ReactFlow nodes
   const initialNodes: Node[] = useMemo(() => {
     return graph.nodes.map((n) => {
       const isHighlighted = highlightedNodeIds.has(n.id);
+      const isDirectSelected = Boolean(
+        selectedNode?.id === n.id ||
+        (selectedFinding && n.id === `finding:${selectedFinding.id}`) ||
+        (selectedRootCause && n.id === `root_cause:${selectedRootCause.id}`)
+      );
       return {
         id: n.id,
         type: n.type,
@@ -159,16 +218,17 @@ export function GraphView({
           node: n,
           isHighlighted,
         },
-        selected: Boolean(selectedNode?.id === n.id || (selectedFinding && n.id === `finding:${selectedFinding.id}`)),
+        selected: isDirectSelected,
       };
     });
-  }, [graph.nodes, highlightedNodeIds, selectedNode, selectedFinding]);
+  }, [graph.nodes, highlightedNodeIds, selectedNode, selectedFinding, selectedRootCause]);
 
   // Transform graph.edges to ReactFlow edges
   const initialEdges: Edge[] = useMemo(() => {
+    const isAnySelected = selectedRootCause !== null || selectedFinding !== null;
     return graph.edges.map((e) => {
       const isHighlighted = highlightedEdgeIds.has(e.id);
-      const isDimmed = selectedFinding !== null && !isHighlighted;
+      const isDimmed = isAnySelected && !isHighlighted;
 
       let strokeColor = '#3a4b60';
       if (e.is_mismatch) strokeColor = '#ff9e84';
@@ -196,7 +256,7 @@ export function GraphView({
         },
       };
     });
-  }, [graph.edges, highlightedEdgeIds, selectedFinding]);
+  }, [graph.edges, highlightedEdgeIds, selectedFinding, selectedRootCause]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
@@ -218,6 +278,28 @@ export function GraphView({
       const matchFinding = findings.find((f) => `finding:${f.id}` === rawNode.id);
       if (matchFinding) {
         onSelectFinding(matchFinding);
+      }
+    } else if (rawNode && rawNode.type === 'root_cause' && onSelectRootCause) {
+      const rcId = rawNode.metadata?.root_cause_id as string;
+      if (rcId) {
+        onSelectRootCause({
+          id: rcId,
+          title: rawNode.label,
+          category: String(rawNode.metadata?.category || ''),
+          state: (rawNode.metadata?.state as any) || 'CONFIRMED',
+          confidence: Number(rawNode.metadata?.confidence || 1.0),
+          severity: (rawNode.severity as any) || 'high',
+          finding_ids: (rawNode.metadata?.finding_ids as string[]) || [],
+          affected_components: (rawNode.metadata?.affected_components as string[]) || [],
+          evidence: [],
+          description: String(rawNode.metadata?.description || ''),
+          recommended_action: String(rawNode.metadata?.recommended_action || ''),
+          suggested_order: Number(rawNode.metadata?.suggested_order || 1),
+          node_ids: (rawNode.metadata?.node_ids as string[]) || [],
+          edge_ids: (rawNode.metadata?.edge_ids as string[]) || [],
+          impact_summary: String(rawNode.metadata?.impact_summary || ''),
+          shared_entity: (rawNode.metadata?.shared_entity as string) || null,
+        });
       }
     }
   }
@@ -282,6 +364,7 @@ export function GraphView({
             }
           }}
           findings={findings}
+          onSwitchTo2D={() => setViewDimension('2d')}
         />
       ) : (
         <ReactFlow

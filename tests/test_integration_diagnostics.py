@@ -339,3 +339,47 @@ class TestINT001PipelineIntegration:
         assert not Path(f["evidence"][0]["file"]).is_absolute()
         assert not Path(f["evidence"][1]["file"]).is_absolute()
 
+
+
+# ---------------------------------------------------------------------------
+# INT002 — WebSocket Endpoint Integration
+# ---------------------------------------------------------------------------
+
+
+class TestINT002WebSocketIntegration:
+    def test_detects_unmatched_websocket_endpoint(self, tmp_path: Path) -> None:
+        fe = tmp_path / "frontend" / "src"
+        be = tmp_path / "backend"
+        _write(
+            fe / "Feed.tsx",
+            'export function Feed() { const ws = new WebSocket("/ws/feed"); return null; }\n',
+        )
+        _write(
+            be / "main.py",
+            'from fastapi import FastAPI\napp = FastAPI()\n@app.get("/api/health")\ndef health(): return "ok"\n',
+        )
+
+        result = scan_project(str(tmp_path))
+        findings = result["findings"]
+        int002 = [f for f in findings if f["rule_id"] == "INT002"]
+        assert len(int002) == 1
+        assert "/ws/feed" in int002[0]["message"]
+        assert int002[0]["category"] == "Integration"
+        assert int002[0]["severity"] == "high"
+
+    def test_matched_websocket_endpoint_no_finding(self, tmp_path: Path) -> None:
+        fe = tmp_path / "frontend" / "src"
+        be = tmp_path / "backend"
+        _write(
+            fe / "Feed.tsx",
+            'export function Feed() { const ws = new WebSocket("/ws/feed"); return null; }\n',
+        )
+        _write(
+            be / "main.py",
+            'from fastapi import FastAPI, WebSocket\napp = FastAPI()\n@app.websocket("/ws/feed")\nasync def ws_feed(ws: WebSocket): pass\n',
+        )
+
+        result = scan_project(str(tmp_path))
+        findings = result["findings"]
+        int002 = [f for f in findings if f["rule_id"] == "INT002"]
+        assert len(int002) == 0

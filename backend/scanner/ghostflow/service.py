@@ -28,9 +28,34 @@ from .openapi import (
 )
 from .frontend_diagnostics import analyze_frontend_diagnostics
 from .backend_diagnostics import analyze_backend_diagnostics
+from .remote_scanner import (
+    validate_github_url,
+    acquire_remote_repository,
+    scan_remote_github_repository,
+    safe_rmtree,
+    ConcurrencyLimitError,
+    concurrency_manager,
+    get_remote_resource_limits,
+    get_max_repo_size_bytes,
+    get_max_single_file_bytes,
+    get_max_file_count,
+    get_max_concurrent_scans,
+)
+from .root_cause import analyze_root_causes
+from .root_cause_models import (
+    RootCauseCandidate,
+    FindingRelationship,
+    RelationshipState,
+    RelationshipType,
+)
 
 __all__ = [
     "scan_project",
+    "analyze_root_causes",
+    "RootCauseCandidate",
+    "FindingRelationship",
+    "RelationshipState",
+    "RelationshipType",
     "explain_finding",
     "propose_patch",
     "apply_patch",
@@ -54,6 +79,17 @@ __all__ = [
     "cross_validate_openapi",
     "analyze_frontend_diagnostics",
     "analyze_backend_diagnostics",
+    "validate_github_url",
+    "acquire_remote_repository",
+    "scan_remote_github_repository",
+    "safe_rmtree",
+    "ConcurrencyLimitError",
+    "concurrency_manager",
+    "get_remote_resource_limits",
+    "get_max_repo_size_bytes",
+    "get_max_single_file_bytes",
+    "get_max_file_count",
+    "get_max_concurrent_scans",
 ]
 
 

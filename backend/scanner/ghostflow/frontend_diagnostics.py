@@ -5,17 +5,30 @@ FE001 — Unresolved Relative Imports
     to an existing file or directory index on disk, case-sensitive mismatches,
     or path traversal attempts outside the scanned project root.
 
+FE002 — Missing Named Export in Local Module
+    Detects named imports from an existing local module that does not export
+    the requested symbol.
+
+FE003 — Missing Default Export in Local Module
+    Detects default imports from an existing local module that only defines
+    named exports and has no default export.
+
+FE004 — Un-interpolated Path Parameter Placeholder
+    Detects frontend HTTP client calls (fetch/axios/apiClient) using literal
+    single/double quotes with un-interpolated parameter placeholders like '{id}'.
+
 Design constraints:
 - Never execute scanned source code.
 - Never install packages automatically.
 - Never follow symlinks outside the approved project root.
 - Pure static analysis using regex and filesystem resolution.
-- can_autofix is always False (diagnostic-only in Milestone 2).
+- can_autofix is always False (diagnostic-only in Milestone 2 / Phase 3).
 """
 
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -239,6 +252,103 @@ def _extract_relative_imports(content: str) -> list[tuple[str, int, str]]:
         results.append((spec, lineno, source_snippet))
 
     return results
+
+
+# Detailed import pattern matching named and default imports
+_DETAILED_IMPORT_RE = re.compile(
+    r"""(?:"""
+    r"""import\s+(?:type\s+)?(?:(?P<default>[A-Za-z_$][A-Za-z0-9_$]*)\s*,?\s*)?(?:\{(?P<named>[^}]+)\})?\s*from\s*['"](?P<spec>\.[^'"]+)['"]"""
+    r"""|export\s*\{(?P<exported>[^}]+)\}\s*from\s*['"](?P<export_spec>\.[^'"]+)['"]"""
+    r""")""",
+    re.MULTILINE
+)
+
+# Un-interpolated path parameter pattern in frontend fetch/axios calls
+_UNINTERPOLATED_PARAM_RE = re.compile(
+    r"""\b(?:fetch|axios(?:\.[a-z]+)?|apiClient(?:\.[a-z]+)?)\s*\(\s*['"]([^'"]*\{[a-zA-Z0-9_]+\}[^'"]*)['"]""",
+    re.MULTILINE
+)
+
+
+def _extract_detailed_imports(content: str) -> list[dict[str, Any]]:
+    """Extract detailed named and default imports from source content."""
+    clean = _strip_comments(content)
+    raw_lines = content.splitlines()
+    results: list[dict[str, Any]] = []
+
+    for m in _DETAILED_IMPORT_RE.finditer(clean):
+        if _is_inside_string(content, m.start()):
+            continue
+
+        spec = m.group("spec") or m.group("export_spec")
+        if not spec or not spec.startswith("."):
+            continue
+
+        lineno = content.count("\n", 0, m.start()) + 1
+        source_snippet = raw_lines[lineno - 1].strip() if 0 < lineno <= len(raw_lines) else ""
+
+        default_name = m.group("default")
+        named_raw = m.group("named") or m.group("exported")
+        named_symbols: list[str] = []
+        if named_raw:
+            for part in named_raw.split(","):
+                part = part.strip()
+                if not part:
+                    continue
+                if part.startswith("type "):
+                    part = part[5:].strip()
+                orig_name = part.split(" as ")[0].strip()
+                if orig_name:
+                    named_symbols.append(orig_name)
+
+        results.append({
+            "spec": spec,
+            "lineno": lineno,
+            "source": source_snippet,
+            "default": default_name,
+            "named": named_symbols,
+        })
+
+    return results
+
+
+def _extract_module_exports(content: str) -> tuple[set[str], bool, bool]:
+    """Extract exported symbol names from JS/TS module content.
+
+    Returns:
+        (exported_names, has_default_export, is_indeterminate)
+    """
+    clean = _strip_comments(content)
+    # If module re-exports everything or uses commonjs, mark indeterminate
+    if re.search(r'\bexport\s*\*\s*from\b', clean) or re.search(r'\b(?:module\.exports|exports\.)\b', clean):
+        return (set(), False, True)
+
+    has_default = bool(re.search(r'\bexport\s+default\b', clean))
+    exports: set[str] = set()
+
+    for m in re.finditer(r'\bexport\s+(?:async\s+)?function\s+([A-Za-z0-9_$]+)', clean):
+        exports.add(m.group(1))
+    for m in re.finditer(r'\bexport\s+class\s+([A-Za-z0-9_$]+)', clean):
+        exports.add(m.group(1))
+    for m in re.finditer(r'\bexport\s+(?:const|let|var)\s+([A-Za-z0-9_$]+)', clean):
+        exports.add(m.group(1))
+    for m in re.finditer(r'\bexport\s+(?:type|interface|enum)\s+([A-Za-z0-9_$]+)', clean):
+        exports.add(m.group(1))
+    for m in re.finditer(r'\bexport\s*\{([^}]+)\}', clean):
+        for part in m.group(1).split(','):
+            part = part.strip()
+            if not part:
+                continue
+            if ' as ' in part:
+                exp_name = part.split(' as ')[1].strip()
+            else:
+                exp_name = part
+            if exp_name == 'default':
+                has_default = True
+            else:
+                exports.add(exp_name)
+
+    return (exports, has_default, False)
 
 
 # ---------------------------------------------------------------------------
@@ -545,6 +655,90 @@ def analyze_frontend_diagnostics(root: Path) -> list[Finding]:
                     },
                 )
             )
+
+        # -------------------------------------------------------------------
+        # FE002 & FE003: Missing Named or Default Exports in Resolved Modules
+        # -------------------------------------------------------------------
+        detailed_imports = _extract_detailed_imports(content)
+        for imp in detailed_imports:
+            spec = imp["spec"]
+            status, target_path_str = _resolve_relative_import(importer, spec, root)
+            if status == "resolved" and target_path_str:
+                target_path = Path(target_path_str)
+                ext = target_path.suffix.lower()
+                if ext in _CODE_EXTENSIONS and ext != ".json" and not target_path.name.endswith(".d.ts"):
+                    try:
+                        t_content = target_path.read_text(encoding="utf-8", errors="replace")
+                        t_exports, t_has_default, t_is_indet = _extract_module_exports(t_content)
+                    except OSError:
+                        continue
+                    if not t_is_indet and (t_exports or t_has_default):
+                        # FE002: Check named imports
+                        for sym in imp["named"]:
+                            if sym not in t_exports:
+                                fid = hashlib.sha1(f"FE002:{_normalise_file(str(importer))}:{imp['lineno']}:{sym}".encode()).hexdigest()[:12]
+                                if fid not in seen_ids:
+                                    seen_ids.add(fid)
+                                    findings.append(Finding(
+                                        id=fid,
+                                        rule_id="FE002",
+                                        title=f"Missing named export '{sym}' in '{target_path.name}'",
+                                        severity="high",
+                                        confidence=0.92,
+                                        category="Frontend Diagnostics",
+                                        message=f"'{importer.name}' imports named symbol '{sym}' from '{spec}', but '{target_path.name}' does not export it.",
+                                        recommendation=f"Add 'export const {sym} = ...' to '{target_path.name}', or update the import in '{importer.name}'.",
+                                        evidence=[
+                                            Evidence(role="frontend", file=str(importer), line=imp["lineno"], source=imp["source"]),
+                                            Evidence(role="frontend", file=str(target_path), line=1, source=f"// Target module {target_path.name}"),
+                                        ],
+                                        details={"symbol": sym, "module": spec, "target_file": str(target_path)},
+                                    ))
+                        # FE003: Check default import
+                        if imp["default"] and not t_has_default:
+                            fid = hashlib.sha1(f"FE003:{_normalise_file(str(importer))}:{imp['lineno']}:{imp['default']}".encode()).hexdigest()[:12]
+                            if fid not in seen_ids:
+                                seen_ids.add(fid)
+                                findings.append(Finding(
+                                    id=fid,
+                                    rule_id="FE003",
+                                    title=f"Missing default export in '{target_path.name}'",
+                                    severity="high",
+                                    confidence=0.90,
+                                    category="Frontend Diagnostics",
+                                    message=f"'{importer.name}' imports default export '{imp['default']}' from '{spec}', but '{target_path.name}' does not define a default export.",
+                                    recommendation=f"Add 'export default ...' to '{target_path.name}', or use named imports instead.",
+                                    evidence=[
+                                        Evidence(role="frontend", file=str(importer), line=imp["lineno"], source=imp["source"]),
+                                        Evidence(role="frontend", file=str(target_path), line=1, source=f"// Target module {target_path.name}"),
+                                    ],
+                                    details={"default_symbol": imp["default"], "module": spec, "target_file": str(target_path)},
+                                ))
+
+        # -------------------------------------------------------------------
+        # FE004: Un-interpolated Path Parameter Placeholder in API Calls
+        # -------------------------------------------------------------------
+        clean_src = _strip_comments(content)
+        raw_lines = content.splitlines()
+        for m in _UNINTERPOLATED_PARAM_RE.finditer(clean_src):
+            matched_url = m.group(1)
+            lineno = content.count("\n", 0, m.start()) + 1
+            snippet = raw_lines[lineno - 1].strip() if 0 < lineno <= len(raw_lines) else ""
+            fid = hashlib.sha1(f"FE004:{_normalise_file(str(importer))}:{lineno}:{matched_url}".encode()).hexdigest()[:12]
+            if fid not in seen_ids:
+                seen_ids.add(fid)
+                findings.append(Finding(
+                    id=fid,
+                    rule_id="FE004",
+                    title="Un-interpolated path parameter placeholder in frontend API call",
+                    severity="medium",
+                    confidence=0.92,
+                    category="Frontend Diagnostics",
+                    message=f"Frontend call to '{matched_url}' in {importer.name} (line {lineno}) uses literal quotes containing parameter placeholder '{matched_url}'. The parameter was not interpolated and will be sent literally.",
+                    recommendation="Use backticks (template literals) with `${...}` instead of static single/double quotes.",
+                    evidence=[Evidence(role="frontend", file=str(importer), line=lineno, source=snippet)],
+                    details={"url": matched_url, "importer_file": str(importer)},
+                ))
 
     return findings
 

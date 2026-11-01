@@ -5,14 +5,16 @@ import App from './App';
 import LandingPage from './LandingPage';
 import './index.css';
 
+const BRAND_LETTERS = ['g', 'h', 'o', 's', 't', 'f', 'l', 'o', 'w'];
+
 function IntroSplash() {
   const [visible, setVisible] = React.useState(true);
   const [leaving, setLeaving] = React.useState(false);
 
   React.useEffect(() => {
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const leaveTimer = window.setTimeout(() => setLeaving(true), reducedMotion ? 80 : 4650);
-    const hideTimer = window.setTimeout(() => setVisible(false), reducedMotion ? 180 : 5100);
+    const leaveTimer = window.setTimeout(() => setLeaving(true), reducedMotion ? 80 : 3000);
+    const hideTimer = window.setTimeout(() => setVisible(false), reducedMotion ? 160 : 3600);
     return () => {
       window.clearTimeout(leaveTimer);
       window.clearTimeout(hideTimer);
@@ -42,10 +44,23 @@ function IntroSplash() {
           </svg>
           <span className="intro-g-glow" />
         </div>
-        <div className="intro-wordline" aria-label="Ghostflow">
-          <span className="intro-g-letter">G</span>
-          <span className="intro-rest" aria-hidden="true">{'hostflow'.split('').map((letter, index) => <span className="intro-letter" style={{ animationDelay: `${1.98 + index * 0.115}s` }} key={`${letter}-${index}`}>{letter}</span>)}</span>
-          <span className="intro-word-dot" aria-hidden="true">.</span>
+        <div className="intro-wordline" aria-label="ghostflow.">
+          {BRAND_LETTERS.map((letter, index) => (
+            <span
+              key={`${letter}-${index}`}
+              className={`intro-letter ${index === 0 ? 'intro-g-letter' : ''}`}
+              style={{ animationDelay: `${0.90 + index * 0.08}s` }}
+            >
+              {letter}
+            </span>
+          ))}
+          <span
+            className="intro-word-dot"
+            style={{ animationDelay: `${0.90 + BRAND_LETTERS.length * 0.08}s` }}
+            aria-hidden="true"
+          >
+            .
+          </span>
         </div>
         <div className="intro-tagline">SEE WHAT CONNECTS. <span>FIND WHAT BREAKS.</span></div>
         <div className="intro-underbar"><span /></div>
@@ -59,9 +74,21 @@ function Root() {
   const [workspace, setWorkspace] = React.useState(() => {
     return typeof window !== 'undefined' && (window.location.hash === '#workspace' || window.location.search.includes('workspace=true'));
   });
-  return <><IntroSplash />{workspace ? <App onBack={() => setWorkspace(false)} /> : <LandingPage onLaunch={() => setWorkspace(true)} />}</>;
+
+  return (
+    <>
+      <IntroSplash />
+      {workspace ? (
+        <App onBack={() => setWorkspace(false)} />
+      ) : (
+        <LandingPage onLaunch={() => setWorkspace(true)} />
+      )}
+    </>
+  );
 }
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode><Root /></React.StrictMode>,
+  <React.StrictMode>
+    <Root />
+  </React.StrictMode>,
 );

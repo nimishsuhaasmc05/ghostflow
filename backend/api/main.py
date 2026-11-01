@@ -34,6 +34,48 @@ from ghostflow.service import (
     compare_historical_scans,
     SCAN_ID_RE,
     BACKUP_ID_RE,
+    scan_remote_github_repository,
+    ConcurrencyLimitError,
+    get_remote_resource_limits,
+)
+from dataclasses import asdict
+from ghostflow.repair_models import (
+    IntelligentRepairProposal,
+    PatchHunk,
+    ProposalFile,
+    ProposalVerificationPlan,
+    ProposalRevisionRequest,
+    ServerProposalRecord,
+    ProposalExecutionResult,
+    ProposalVerificationResult,
+)
+from ghostflow.proposal_store import (
+    ServerProposalStore,
+    ProposalNotFoundError,
+    ProposalExpiredError,
+    ProposalStaleError,
+    ProposalTamperedError,
+    ProposalAlreadyAppliedError,
+    ProposalStoreError,
+)
+from ghostflow.proposal_generator import (
+    generate_deterministic_proposal,
+    ProposalGenerationError,
+    UnsupportedRepairRuleError,
+    InsufficientEvidenceError,
+)
+from ghostflow.ai_advisory_generator import (
+    generate_ai_advisory_proposal,
+    AIAdvisoryGenerationError,
+)
+from ghostflow.proposal_executor import (
+    apply_approved_proposal,
+    rollback_proposal_transaction,
+    ProposalExecutionError,
+)
+from ghostflow.transaction import (
+    RepairTransactionManager,
+    TransactionError,
 )
 
 app = FastAPI(title="GhostFlow Local Scanner", version="0.1.0", description="Local-first frontend/backend API contract analysis")
@@ -52,6 +94,11 @@ app.add_middleware(
 
 
 def _verify_allowed_project(project_path: str) -> tuple[Path, list[Path]]:
+    if project_path.startswith("http://") or project_path.startswith("https://") or "ghostflow_remote_" in project_path:
+        raise HTTPException(
+            status_code=403,
+            detail="Remote or temporary repositories cannot be modified or repaired. Remote analysis is strictly read-only."
+        )
     target = Path(project_path).expanduser().resolve()
     allowed_raw = os.environ.get("GHOSTFLOW_ALLOWED_ROOTS", str(Path.cwd().resolve()))
     allowed_roots = [Path(p).expanduser().resolve() for p in allowed_raw.split(os.pathsep) if p.strip()]
@@ -73,6 +120,13 @@ class CompareRequest(BaseModel):
 
 class GitHubValidateRequest(BaseModel):
     repo_url: str = Field(min_length=1, max_length=500)
+
+
+class GitHubScanRequest(BaseModel):
+    repo_url: str = Field(min_length=1, max_length=500)
+    openapi_path: str | None = Field(default=None, max_length=1000)
+    auto_detect_openapi: bool = Field(default=True)
+    timeout_seconds: int = Field(default=45, ge=5, le=120)
 
 
 class GitHubValidateResponse(BaseModel):
@@ -197,8 +251,59 @@ def validate_github_repository(request: GitHubValidateRequest):
     )
 
 
+@app.get("/api/scan/limits")
+def get_limits():
+    """Retrieve active remote scan resource limits and concurrency quotas."""
+    return get_remote_resource_limits()
+
+
+@app.post("/api/scan/github")
+def scan_github(request: GitHubScanRequest):
+    """Securely scan a public GitHub repository in an isolated temporary workspace."""
+    try:
+        report_data = scan_remote_github_repository(
+            repo_url=request.repo_url,
+            openapi_path=request.openapi_path,
+            auto_detect_openapi=request.auto_detect_openapi,
+            timeout_seconds=request.timeout_seconds,
+        )
+        summary = save_scan(report_data)
+        report_data["scan_id"] = summary.scan_id
+        report_data["timestamp"] = summary.timestamp
+        return report_data
+    except ConcurrencyLimitError as exc:
+        raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": "5"}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Remote scan failed: {exc}") from exc
+
+
 @app.post("/api/scan")
 def scan(request: ScanRequest):
+    # Route public GitHub repository URLs to the secure isolated remote scanner
+    if request.project_path.strip().startswith("https://github.com/"):
+        try:
+            report_data = scan_remote_github_repository(
+                repo_url=request.project_path.strip(),
+                openapi_path=request.openapi_path,
+                auto_detect_openapi=request.auto_detect_openapi,
+            )
+            summary = save_scan(report_data)
+            report_data["scan_id"] = summary.scan_id
+            report_data["timestamp"] = summary.timestamp
+            return report_data
+        except ConcurrencyLimitError as exc:
+            raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": "5"}) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except TimeoutError as exc:
+            raise HTTPException(status_code=504, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Remote scan failed: {exc}") from exc
+
     target, allowed_roots = _verify_allowed_project(request.project_path)
     try:
         report_data = scan_project(
@@ -352,3 +457,257 @@ def rollback(request: RollbackRequest):
         raise
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+class GenerateProposalRequest(BaseModel):
+    project_path: str = Field(min_length=1, max_length=1000)
+    target_id: str = Field(min_length=1, max_length=200)
+    opt_in_external: bool = Field(default=False)
+
+
+class ProposalActionRequest(BaseModel):
+    project_path: str = Field(min_length=1, max_length=1000)
+
+
+class ProposalRejectRequest(BaseModel):
+    project_path: str = Field(min_length=1, max_length=1000)
+    reason: str = Field(default="", max_length=1000)
+
+
+@app.post("/api/repair/proposals/generate")
+def generate_proposal_endpoint(request: GenerateProposalRequest):
+    """Generate an evidence-backed deterministic repair proposal for a finding or root cause.
+
+    Zero project files are modified. Rejects remote or unauthorized paths.
+    """
+    if request.project_path.strip().startswith("https://github.com/") or "github.com" in request.project_path:
+        raise HTTPException(
+            status_code=403,
+            detail="Remote or temporary repositories cannot be modified or repaired. Repair proposal generation is strictly prohibited for remote repositories. Remote scans are read-only.",
+        )
+    target, allowed_roots = _verify_allowed_project(request.project_path)
+    try:
+        # Run scan on project to obtain fresh findings and root causes
+        scan_result = scan_project(target, allowed_roots=allowed_roots)
+        findings = scan_result.findings if hasattr(scan_result, "findings") else scan_result.get("findings", [])
+        root_causes = scan_result.root_causes if hasattr(scan_result, "root_causes") else scan_result.get("root_causes", [])
+
+        proposal = generate_deterministic_proposal(
+            project_root=target,
+            target_id=request.target_id,
+            findings=findings,
+            root_causes=root_causes,
+            allowed_roots=allowed_roots,
+        )
+        return asdict(proposal)
+    except UnsupportedRepairRuleError as exc:
+        raise HTTPException(status_code=400, detail=f"Unsupported repair rule: {exc}") from exc
+    except InsufficientEvidenceError as exc:
+        raise HTTPException(status_code=422, detail=f"Insufficient evidence: {exc}") from exc
+    except ProposalGenerationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Proposal generation failed: {exc}") from exc
+
+
+@app.post("/api/repair/proposals/ai-advisory")
+def generate_ai_advisory_endpoint(request: GenerateProposalRequest):
+    """Generate an evidence-grounded AI advisory proposal for a finding or root cause.
+
+    Zero source files are modified. Remote repositories are strictly rejected with HTTP 403.
+    """
+    if request.project_path.strip().startswith("https://github.com/") or "github.com" in request.project_path:
+        raise HTTPException(
+            status_code=403,
+            detail="Remote or temporary repositories cannot be modified or repaired. Repair proposal generation is strictly prohibited for remote repositories. Remote scans are read-only.",
+        )
+
+    target, allowed_roots = _verify_allowed_project(request.project_path)
+    try:
+        scan_result = scan_project(target, allowed_roots=allowed_roots)
+        findings = scan_result.findings if hasattr(scan_result, "findings") else scan_result.get("findings", [])
+        root_causes = scan_result.root_causes if hasattr(scan_result, "root_causes") else scan_result.get("root_causes", [])
+
+        proposal = generate_ai_advisory_proposal(
+            project_root=target,
+            target_id=request.target_id,
+            findings=findings,
+            root_causes=root_causes,
+            opt_in_external=request.opt_in_external,
+            allowed_roots=allowed_roots,
+        )
+        return asdict(proposal)
+    except AIAdvisoryGenerationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"AI advisory generation failed: {exc}") from exc
+
+
+@app.get("/api/repair/proposals/{proposal_id}")
+def get_proposal_endpoint(proposal_id: str, project_path: str = Query(min_length=1, max_length=1000)):
+    """Retrieve an existing proposal record from the server proposal store."""
+    target, allowed_roots = _verify_allowed_project(project_path)
+    try:
+        record = ServerProposalStore.get_proposal_record(target, proposal_id, allowed_roots=allowed_roots)
+        return asdict(record.proposal)
+    except ProposalNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ProposalExpiredError as exc:
+        raise HTTPException(status_code=410, detail=str(exc)) from exc
+    except ProposalStaleError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ProposalTamperedError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/repair/proposals/{proposal_id}/approve")
+def approve_proposal_endpoint(proposal_id: str, request: ProposalActionRequest):
+    """Explicitly approve a pending repair proposal.
+
+    Verifies cryptographic signature, non-expiration, and current file hashes on disk.
+    Remote repositories are strictly rejected with HTTP 403.
+    """
+    if request.project_path.strip().startswith("https://github.com/") or "github.com" in request.project_path:
+        raise HTTPException(
+            status_code=403,
+            detail="Repair proposal approval is strictly prohibited for remote repositories. Remote scans are read-only.",
+        )
+    target, allowed_roots = _verify_allowed_project(request.project_path)
+    try:
+        record = ServerProposalStore.approve_proposal(
+            project_root=target,
+            proposal_id=proposal_id,
+            allowed_roots=allowed_roots,
+        )
+        return asdict(record.proposal)
+    except ProposalNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ProposalExpiredError as exc:
+        raise HTTPException(status_code=410, detail=str(exc)) from exc
+    except ProposalStaleError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ProposalTamperedError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ProposalAlreadyAppliedError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ProposalStoreError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/repair/proposals/{proposal_id}/reject")
+def reject_proposal_endpoint(proposal_id: str, request: ProposalRejectRequest):
+    """Explicitly reject a repair proposal with an optional explanation.
+
+    Remote repositories are strictly rejected with HTTP 403.
+    """
+    if request.project_path.strip().startswith("https://github.com/") or "github.com" in request.project_path:
+        raise HTTPException(
+            status_code=403,
+            detail="Repair proposal rejection is strictly prohibited for remote repositories. Remote scans are read-only.",
+        )
+    target, allowed_roots = _verify_allowed_project(request.project_path)
+    try:
+        record = ServerProposalStore.reject_proposal(
+            project_root=target,
+            proposal_id=proposal_id,
+            reason=request.reason,
+            allowed_roots=allowed_roots,
+        )
+        return asdict(record.proposal)
+    except ProposalNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ProposalAlreadyAppliedError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ProposalStoreError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/repair/proposals/{proposal_id}/apply")
+def apply_proposal_endpoint(proposal_id: str, request: ProposalActionRequest):
+    """Apply an approved multi-file repair proposal transactionally.
+
+    Stages replacements, verifies hashes, validates syntax, records journal,
+    executes atomic replacements, and performs post-apply verification scan.
+    Remote repositories are strictly rejected with HTTP 403.
+    """
+    if request.project_path.strip().startswith("https://github.com/") or "github.com" in request.project_path:
+        raise HTTPException(
+            status_code=403,
+            detail="Repair execution is strictly prohibited for remote repositories. Remote scans are read-only.",
+        )
+    target, allowed_roots = _verify_allowed_project(request.project_path)
+    try:
+        result = apply_approved_proposal(
+            project_root=target,
+            proposal_id=proposal_id,
+            allowed_roots=allowed_roots,
+        )
+        return asdict(result)
+    except ProposalNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ProposalExpiredError as exc:
+        raise HTTPException(status_code=410, detail=str(exc)) from exc
+    except ProposalStaleError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ProposalAlreadyAppliedError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (ProposalTamperedError, ProposalExecutionError, ProposalStoreError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Repair execution failed: {exc}") from exc
+
+
+@app.get("/api/repair/transactions/{transaction_id}")
+def get_transaction_manifest_endpoint(transaction_id: str, project_path: str = Query(min_length=1, max_length=1000)):
+    """Retrieve transaction journal and state manifest for a repair transaction."""
+    target, allowed_roots = _verify_allowed_project(project_path)
+    manifest = RepairTransactionManager.get_manifest(target, transaction_id, allowed_roots=allowed_roots)
+    if not manifest:
+        raise HTTPException(status_code=404, detail=f"Transaction manifest '{transaction_id}' not found.")
+    return asdict(manifest)
+
+
+@app.post("/api/repair/transactions/{transaction_id}/rollback")
+def rollback_transaction_endpoint(transaction_id: str, request: ProposalActionRequest):
+    """Roll back an applied repair transaction safely.
+
+    Restores original bytes with hash verification and conflict detection.
+    Remote repositories are strictly rejected with HTTP 403.
+    """
+    if request.project_path.strip().startswith("https://github.com/") or "github.com" in request.project_path:
+        raise HTTPException(
+            status_code=403,
+            detail="Transaction rollback is strictly prohibited for remote repositories. Remote scans are read-only.",
+        )
+    target, allowed_roots = _verify_allowed_project(request.project_path)
+    try:
+        result = rollback_proposal_transaction(
+            project_root=target,
+            transaction_id=transaction_id,
+            allowed_roots=allowed_roots,
+        )
+        return asdict(result)
+    except (ProposalExecutionError, TransactionError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Rollback failed: {exc}") from exc

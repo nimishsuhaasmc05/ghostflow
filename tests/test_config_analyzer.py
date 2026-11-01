@@ -459,3 +459,76 @@ class TestCFGIntegration:
         # There should be no findings since no env vars are accessed
         assert len(cfg001) == 0
 
+
+
+# ---------------------------------------------------------------------------
+# CFG003 — Incompatible CORS Configuration
+# ---------------------------------------------------------------------------
+
+
+class TestCFG003IncompatibleCORS:
+    def test_detects_wildcard_origin_with_credentials(self, tmp_path: Path) -> None:
+        root = _make_project(tmp_path)
+        be = root / "backend"
+        _write(be / "main.py", '''from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+app = FastAPI()
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+)
+''')
+        findings = analyze_config(root)
+        cfg003 = [f for f in findings if f.rule_id == "CFG003"]
+        assert len(cfg003) == 1
+        assert "Incompatible CORS" in cfg003[0].title
+        assert cfg003[0].severity == "high"
+        assert cfg003[0].category == "Configuration"
+
+    def test_valid_explicit_cors_no_finding(self, tmp_path: Path) -> None:
+        root = _make_project(tmp_path)
+        be = root / "backend"
+        _write(be / "main.py", '''from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+app = FastAPI()
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000"],
+    allow_credentials=True,
+)
+''')
+        findings = analyze_config(root)
+        cfg003 = [f for f in findings if f.rule_id == "CFG003"]
+        assert len(cfg003) == 0
+
+
+# ---------------------------------------------------------------------------
+# CFG004 — Missing Tooling Configuration
+# ---------------------------------------------------------------------------
+
+
+class TestCFG004MissingToolingConfig:
+    def test_detects_missing_tsconfig(self, tmp_path: Path) -> None:
+        root = _make_project(tmp_path)
+        fe = root / "frontend" / "src"
+        _write(root / "package.json", '{"devDependencies": {"typescript": "^5.0.0"}}\n')
+        _write(fe / "index.ts", "export const msg: string = 'hello';\n")
+        findings = analyze_config(root)
+        cfg004 = [f for f in findings if f.rule_id == "CFG004"]
+        assert len(cfg004) == 1
+        assert "tsconfig.json" in cfg004[0].message
+        assert cfg004[0].severity == "low"
+
+    def test_valid_tsconfig_no_finding(self, tmp_path: Path) -> None:
+        root = _make_project(tmp_path)
+        fe = root / "frontend" / "src"
+        _write(root / "package.json", '{"devDependencies": {"typescript": "^5.0.0"}}\n')
+        _write(fe / "index.ts", "export const msg: string = 'hello';\n")
+        _write(root / "tsconfig.json", "{\"compilerOptions\": {}}\n")
+        findings = analyze_config(root)
+        cfg004 = [f for f in findings if f.rule_id == "CFG004"]
+        assert len(cfg004) == 0

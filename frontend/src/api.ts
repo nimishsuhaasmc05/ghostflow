@@ -1,7 +1,9 @@
 import type {
   Finding,
   GitHubValidateResponse,
+  IntelligentRepairProposal,
   PatchProposal,
+  ProposalExecutionResult,
   RepairApplyResult,
   RepairExplanation,
   RollbackResult,
@@ -295,4 +297,153 @@ export async function getSampleProjects(
 ): Promise<SampleProject[]> {
   const response = await safeFetch(`${API_BASE}/api/projects/sample-list`, {}, timeoutMs);
   return handleResponse<SampleProject[]>(response, 'Failed to load sample projects');
+}
+
+export async function scanGitHubRepo(
+  repoUrl: string,
+  openapiPath?: string,
+  autoDetectOpenapi: boolean = true,
+  timeoutMs: number = 60_000,
+  signal?: AbortSignal,
+): Promise<ScanReport> {
+  const response = await safeFetch(
+    `${API_BASE}/api/scan/github`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        repo_url: repoUrl,
+        openapi_path: openapiPath ? openapiPath.trim() : null,
+        auto_detect_openapi: autoDetectOpenapi,
+        timeout_seconds: Math.round(timeoutMs / 1000),
+      }),
+      signal,
+    },
+    timeoutMs,
+  );
+  return handleResponse<ScanReport>(response, 'Remote GitHub scan failed');
+}
+
+export async function generateDeterministicProposal(
+  projectPath: string,
+  targetId: string,
+  timeoutMs: number = DEFAULT_TIMEOUT_MS,
+): Promise<IntelligentRepairProposal> {
+  const response = await safeFetch(
+    `${API_BASE}/api/repair/proposals/generate`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        project_path: projectPath,
+        target_id: targetId,
+      }),
+    },
+    timeoutMs,
+  );
+  return handleResponse<IntelligentRepairProposal>(response, 'Failed to generate repair proposal');
+}
+
+export async function generateAiAdvisoryProposal(
+  projectPath: string,
+  targetId: string,
+  optInExternal: boolean = false,
+  timeoutMs: number = DEFAULT_TIMEOUT_MS,
+): Promise<IntelligentRepairProposal> {
+  const response = await safeFetch(
+    `${API_BASE}/api/repair/proposals/ai-advisory`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        project_path: projectPath,
+        target_id: targetId,
+        opt_in_external: optInExternal,
+      }),
+    },
+    timeoutMs,
+  );
+  return handleResponse<IntelligentRepairProposal>(response, 'Failed to generate AI advisory proposal');
+}
+
+export async function getProposal(
+  proposalId: string,
+  projectPath: string,
+  timeoutMs: number = DEFAULT_TIMEOUT_MS,
+): Promise<IntelligentRepairProposal> {
+  const response = await safeFetch(
+    `${API_BASE}/api/repair/proposals/${encodeURIComponent(proposalId)}?project_path=${encodeURIComponent(projectPath)}`,
+    { method: 'GET' },
+    timeoutMs,
+  );
+  return handleResponse<IntelligentRepairProposal>(response, 'Failed to retrieve proposal');
+}
+
+export async function approveProposal(
+  proposalId: string,
+  projectPath: string,
+  timeoutMs: number = DEFAULT_TIMEOUT_MS,
+): Promise<IntelligentRepairProposal> {
+  const response = await safeFetch(
+    `${API_BASE}/api/repair/proposals/${encodeURIComponent(proposalId)}/approve`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ project_path: projectPath }),
+    },
+    timeoutMs,
+  );
+  return handleResponse<IntelligentRepairProposal>(response, 'Failed to approve repair proposal');
+}
+
+export async function rejectProposal(
+  proposalId: string,
+  projectPath: string,
+  reason: string = '',
+  timeoutMs: number = DEFAULT_TIMEOUT_MS,
+): Promise<IntelligentRepairProposal> {
+  const response = await safeFetch(
+    `${API_BASE}/api/repair/proposals/${encodeURIComponent(proposalId)}/reject`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ project_path: projectPath, reason }),
+    },
+    timeoutMs,
+  );
+  return handleResponse<IntelligentRepairProposal>(response, 'Failed to reject repair proposal');
+}
+
+export async function applyApprovedProposal(
+  proposalId: string,
+  projectPath: string,
+  timeoutMs: number = DEFAULT_TIMEOUT_MS,
+): Promise<ProposalExecutionResult> {
+  const response = await safeFetch(
+    `${API_BASE}/api/repair/proposals/${encodeURIComponent(proposalId)}/apply`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ project_path: projectPath }),
+    },
+    timeoutMs,
+  );
+  return handleResponse<ProposalExecutionResult>(response, 'Failed to execute repair proposal');
+}
+
+export async function rollbackTransaction(
+  transactionId: string,
+  projectPath: string,
+  timeoutMs: number = DEFAULT_TIMEOUT_MS,
+): Promise<ProposalExecutionResult> {
+  const response = await safeFetch(
+    `${API_BASE}/api/repair/transactions/${encodeURIComponent(transactionId)}/rollback`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ project_path: projectPath }),
+    },
+    timeoutMs,
+  );
+  return handleResponse<ProposalExecutionResult>(response, 'Failed to rollback transaction');
 }

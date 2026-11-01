@@ -29,6 +29,13 @@ vi.mock('../api', () => {
     listScanHistory: vi.fn(),
     getScanHistory: vi.fn(),
     deleteScanHistory: vi.fn(),
+    generateAiAdvisoryProposal: vi.fn(),
+    generateDeterministicProposal: vi.fn(),
+    getProposal: vi.fn(),
+    approveProposal: vi.fn(),
+    rejectProposal: vi.fn(),
+    applyApprovedProposal: vi.fn(),
+    rollbackTransaction: vi.fn(),
   };
 });
 

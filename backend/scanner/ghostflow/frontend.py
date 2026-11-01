@@ -43,6 +43,11 @@ OBJ_METHOD_RE = re.compile(
 
 HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
 
+EXCLUDED_FRONTEND_PARTS: frozenset[str] = frozenset({
+    ".git", "node_modules", ".venv", "venv", "dist", "build",
+    "static", ".next", "out", "coverage", "__pycache__", ".turbo"
+})
+
 # Blacklist of objects whose .get / .post methods should never be treated as API clients
 BLACKLISTED_OBJECTS = {
     "map", "set", "searchparams", "params", "urlparams", "formdata", "headers",
@@ -538,6 +543,8 @@ def extract_frontend_models(root: Path) -> dict[str, SchemaModel]:
     for file in sorted(root.rglob("*")):
         if not file.is_file() or file.suffix not in {".ts", ".tsx", ".js", ".jsx"}:
             continue
+        if any(part in EXCLUDED_FRONTEND_PARTS for part in file.parts):
+            continue
         try:
             content = file.read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError):
@@ -701,6 +708,8 @@ def extract_frontend_calls(root: Path, models: dict[str, SchemaModel] | None = N
     for file in sorted(root.rglob("*")):
         if not file.is_file() or file.suffix not in {".ts", ".tsx", ".js", ".jsx"}:
             continue
+        if any(part in EXCLUDED_FRONTEND_PARTS for part in file.parts):
+            continue
         try:
             content = file.read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError):
@@ -782,6 +791,7 @@ def extract_frontend_calls(root: Path, models: dict[str, SchemaModel] | None = N
 
                 request_type_name = explicit_as or (scope["params"].get(payload_var) if scope and payload_var else None)
                 response_type_name = generic_type or _get_response_type(content, close_paren, scope)
+                has_auth = any(k in cfg_obj.lower() or k in source.lower() for k in ("auth", "token", "bearer", "authorization", "credential"))
 
                 calls.append(ApiCall(
                     method=method,
@@ -796,6 +806,7 @@ def extract_frontend_calls(root: Path, models: dict[str, SchemaModel] | None = N
                     request_schema=models.get(request_type_name) if request_type_name else None,
                     response_schema=models.get(response_type_name) if response_type_name else None,
                     is_dynamic=False,
+                    has_auth_header=has_auth,
                 ))
                 continue
 
@@ -833,6 +844,7 @@ def extract_frontend_calls(root: Path, models: dict[str, SchemaModel] | None = N
                     request_type_name = scope["params"][payload_var]
 
             response_type_name = generic_type or _get_response_type(content, close_paren, scope)
+            has_auth = any(k in options_block.lower() or k in source.lower() for k in ("auth", "token", "bearer", "authorization", "credential"))
 
             calls.append(ApiCall(
                 method=method,
@@ -847,6 +859,7 @@ def extract_frontend_calls(root: Path, models: dict[str, SchemaModel] | None = N
                 request_schema=models.get(request_type_name) if request_type_name else None,
                 response_schema=models.get(response_type_name) if response_type_name else None,
                 is_dynamic=False,
+                has_auth_header=has_auth,
             ))
 
         # 2. Client method calls: client.(get|post|put|patch|delete)<generic>(url, payload, options)
@@ -918,6 +931,9 @@ def extract_frontend_calls(root: Path, models: dict[str, SchemaModel] | None = N
             if not response_type_name:
                 response_type_name = _get_response_type(content, close_paren, scope)
 
+            call_text = content[call_offset:close_paren].lower()
+            has_auth = any(k in call_text for k in ("auth", "token", "bearer", "authorization", "credential"))
+
             calls.append(ApiCall(
                 method=method,
                 path=clean_path,
@@ -931,6 +947,7 @@ def extract_frontend_calls(root: Path, models: dict[str, SchemaModel] | None = N
                 request_schema=models.get(request_type_name) if request_type_name else None,
                 response_schema=models.get(response_type_name) if response_type_name else None,
                 is_dynamic=False,
+                has_auth_header=has_auth,
             ))
 
     # Deduplicate exact duplicate call declarations (same file, line, method, path)

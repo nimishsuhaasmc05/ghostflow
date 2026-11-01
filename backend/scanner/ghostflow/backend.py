@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 from .models import ApiRoute, SchemaField, SchemaModel
 
-HTTP_METHODS = {"get", "post", "put", "patch", "delete", "options", "head"}
+HTTP_METHODS = {"get", "post", "put", "patch", "delete", "options", "head", "websocket"}
 
 
 def _route_path(path: str) -> tuple[str, list[str]]:
@@ -588,20 +588,46 @@ def extract_backend_routes(root: Path, models: dict[str, SchemaModel] | None = N
 
                 param_types: dict[str, str] = {}
                 request_model_name: str | None = None
+                is_auth = False
+                req_queries: list[str] = []
+                all_queries: list[str] = []
 
-                for arg in func_node.args.args:
+                # Check decorator keywords for security dependencies
+                for kw in decorator.keywords:
+                    if kw.arg == "dependencies":
+                        kw_str = ast.unparse(kw.value).lower()
+                        if any(auth_kw in kw_str for auth_kw in ("auth", "user", "token", "security", "bearer", "oauth")):
+                            is_auth = True
+
+                num_defaults = len(func_node.args.defaults)
+                args_list = func_node.args.args
+                arg_defaults: dict[str, str] = {}
+                if num_defaults > 0:
+                    for arg_item, def_node in zip(args_list[-num_defaults:], func_node.args.defaults):
+                        arg_defaults[arg_item.arg] = ast.unparse(def_node)
+
+                for arg in args_list:
                     arg_name = arg.arg
                     if arg_name in ("self", "cls"):
                         continue
 
                     arg_type = ast.unparse(arg.annotation) if arg.annotation else ""
+                    def_val = arg_defaults.get(arg_name)
 
                     if arg_name in params:
                         param_types[arg_name] = arg_type or "str"
-                    elif arg_type and arg_type not in fastapi_non_payload_types:
-                        if method.upper() in {"POST", "PUT", "PATCH"}:
-                            if arg_type in models or not arg_type.islower():
-                                request_model_name = arg_type
+                    else:
+                        if any(auth_kw in arg_type.lower() or auth_kw in arg_name.lower() or (def_val and auth_kw in def_val.lower()) for auth_kw in ("current_user", "get_current_user", "auth", "token", "security", "bearer", "oauth", "credential")):
+                            is_auth = True
+
+                        if method.upper() in {"POST", "PUT", "PATCH"} and (arg_type in models or (arg_type and not arg_type.islower() and arg_type not in fastapi_non_payload_types)):
+                            request_model_name = arg_type
+                        else:
+                            is_non_query = def_val and any(nq in def_val for nq in ("Header", "Depends", "Security", "Cookie", "Path"))
+                            if not is_non_query:
+                                all_queries.append(arg_name)
+                                if def_val is None or "..." in def_val:
+                                    req_queries.append(arg_name)
 
                 line = decorator.lineno
 
@@ -617,6 +643,9 @@ def extract_backend_routes(root: Path, models: dict[str, SchemaModel] | None = N
                     response_model=response_model_name,
                     request_schema=models.get(request_model_name) if request_model_name else None,
                     response_schema=models.get(response_model_name) if response_model_name else None,
+                    query_params=all_queries,
+                    required_query_params=req_queries,
+                    is_authenticated=is_auth,
                 ))
 
     # Deduplicate exact duplicate route declarations (same method, path, file, line)
@@ -627,5 +656,165 @@ def extract_backend_routes(root: Path, models: dict[str, SchemaModel] | None = N
         if dedup_key not in seen_routes:
             seen_routes.add(dedup_key)
             routes.append(r)
+
+    # Also extract Express / Node.js routes if JavaScript/TypeScript backend files exist
+    express_routes = _extract_express_routes(root)
+    for r in express_routes:
+        dedup_key = (r.method, r.path, r.file, r.line)
+        if dedup_key not in seen_routes:
+            seen_routes.add(dedup_key)
+            routes.append(r)
+
+    return routes
+
+
+def _extract_express_routes(root: Path) -> list[ApiRoute]:
+    """Extract Express.js routes (app.get, router.post, etc.) from Node/Express backends.
+
+    Includes multi-file router mount prefix propagation (e.g. app.use('/api', indexRouter)).
+    """
+    routes: list[ApiRoute] = []
+    if not root.exists():
+        return routes
+
+    import os
+    EXCLUDED = {".git", "node_modules", ".venv", "dist", "build", ".next", "out", "coverage"}
+    express_route_re = re.compile(
+        r"""\b([A-Za-z0-9_$]+)\.(get|post|put|patch|delete|options|head)\s*\(\s*['"]([^'"]+)['"]""",
+        re.IGNORECASE
+    )
+    require_re = re.compile(
+        r"""(?:const|let|var)\s+([A-Za-z0-9_$]+)\s*=\s*require\s*\(\s*['"](\.[^'"]+)['"]\s*\)"""
+    )
+    import_re = re.compile(
+        r"""import\s+(?:(?:\*\s+as\s+([A-Za-z0-9_$]+))|([A-Za-z0-9_$]+))\s+from\s*['"](\.[^'"]+)['"]"""
+    )
+    mount_re = re.compile(
+        r"""\b(?:app|router|server)\.use\s*\(\s*(?:['"]([^'"]+)['"]\s*,\s*)?(?:require\s*\(\s*['"](\.[^'"]+)['"]\s*\)|([A-Za-z0-9_$]+))\s*\)"""
+    )
+
+    candidate_files: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames[:] = [d for d in dirnames if d not in EXCLUDED]
+        for fname in filenames:
+            ext = os.path.splitext(fname)[1].lower()
+            if ext in (".js", ".ts", ".mjs", ".cjs"):
+                candidate_files.append(Path(dirpath) / fname)
+
+    file_info: dict[Path, dict[str, Any]] = {}
+
+    def _resolve_relative_module(from_dir: Path, rel_spec: str) -> Path | None:
+        raw = (from_dir / rel_spec).resolve()
+        for cand in (
+            raw.with_suffix(".js"),
+            raw.with_suffix(".ts"),
+            raw / "index.js",
+            raw / "index.ts",
+            raw,
+        ):
+            if cand.is_file():
+                return cand
+        return None
+
+    for fpath in candidate_files:
+        try:
+            content = fpath.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+
+        # Skip pure frontend React component files (containing JSX / React imports without express)
+        if ("import React" in content or "from 'react'" in content) and "express" not in content.lower():
+            continue
+
+        lines = content.splitlines()
+        local_imports: dict[str, Path] = {}
+        mounts: list[tuple[str, Path]] = []
+        raw_routes: list[dict[str, Any]] = []
+
+        for m in require_re.finditer(content):
+            var_name, spec = m.group(1), m.group(2)
+            target = _resolve_relative_module(fpath.parent, spec)
+            if target:
+                local_imports[var_name] = target
+
+        for m in import_re.finditer(content):
+            var_name = m.group(1) or m.group(2)
+            spec = m.group(3)
+            target = _resolve_relative_module(fpath.parent, spec)
+            if target and var_name:
+                local_imports[var_name] = target
+
+        for m in mount_re.finditer(content):
+            prefix = m.group(1) or ""
+            inline_req = m.group(2)
+            router_var = m.group(3)
+
+            target_path: Path | None = None
+            if inline_req:
+                target_path = _resolve_relative_module(fpath.parent, inline_req)
+            elif router_var and router_var in local_imports:
+                target_path = local_imports[router_var]
+
+            if target_path:
+                mounts.append((prefix, target_path))
+
+        for m in express_route_re.finditer(content):
+            caller = m.group(1).lower()
+            method = m.group(2).upper()
+            raw_path = m.group(3)
+
+            norm_path = re.sub(r":([A-Za-z0-9_]+)", r"{\1}", raw_path)
+            params = re.findall(r"\{([A-Za-z0-9_]+)\}", norm_path)
+            lineno = content.count("\n", 0, m.start()) + 1
+            snippet = lines[lineno - 1].strip() if 0 < lineno <= len(lines) else f"{caller}.{method.lower()}('{raw_path}')"
+
+            raw_routes.append({
+                "caller": caller,
+                "method": method,
+                "norm_path": norm_path,
+                "lineno": lineno,
+                "snippet": snippet,
+                "params": params,
+            })
+
+        file_info[fpath] = {
+            "routes": raw_routes,
+            "local_imports": local_imports,
+            "mounts": mounts,
+        }
+
+    file_effective_prefixes: dict[Path, list[str]] = {}
+    for parent_fpath, data in file_info.items():
+        for prefix, target_file in data["mounts"]:
+            file_effective_prefixes.setdefault(target_file, []).append(prefix)
+
+    for fpath, data in file_info.items():
+        applicable_prefixes = file_effective_prefixes.get(fpath, [""])
+        for r in data["routes"]:
+            caller = r["caller"]
+            base_norm = r["norm_path"]
+
+            if caller in ("app", "server"):
+                routes.append(ApiRoute(
+                    method=r["method"],
+                    path=base_norm,
+                    file=fpath.as_posix(),
+                    line=r["lineno"],
+                    source=r["snippet"],
+                    path_params=r["params"],
+                    path_param_types={p: "string" for p in r["params"]},
+                ))
+            else:
+                for pfx in applicable_prefixes:
+                    eff_path = join_path_segments(pfx, base_norm) if pfx else base_norm
+                    routes.append(ApiRoute(
+                        method=r["method"],
+                        path=eff_path,
+                        file=fpath.as_posix(),
+                        line=r["lineno"],
+                        source=r["snippet"],
+                        path_params=r["params"],
+                        path_param_types={p: "string" for p in r["params"]},
+                    ))
 
     return routes

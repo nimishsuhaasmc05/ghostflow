@@ -3,8 +3,17 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 Severity = Literal["high", "medium", "low"]
-NodeType = Literal["frontend_call", "backend_route", "schema_model", "finding"]
-EdgeType = Literal["calls_route", "uses_request_schema", "uses_response_schema", "references_model", "flags_issue"]
+NodeType = Literal["frontend_call", "backend_route", "schema_model", "finding", "root_cause", "component_file"]
+EdgeType = Literal[
+    "calls_route",
+    "uses_request_schema",
+    "uses_response_schema",
+    "references_model",
+    "flags_issue",
+    "causes_finding",
+    "affects_component",
+    "declared_in_file",
+]
 
 
 class SchemaField(BaseModel):
@@ -40,6 +49,7 @@ class ApiCall(BaseModel):
     path_param_types: dict[str, str] = Field(default_factory=dict)
     raw_path_params: list[str] = Field(default_factory=list)
     is_dynamic: bool = False
+    has_auth_header: bool = False
 
 
 class ApiRoute(BaseModel):
@@ -54,6 +64,9 @@ class ApiRoute(BaseModel):
     response_model: str | None = None
     request_schema: SchemaModel | None = None
     response_schema: SchemaModel | None = None
+    query_params: list[str] = Field(default_factory=list)
+    required_query_params: list[str] = Field(default_factory=list)
+    is_authenticated: bool = False
 
 
 class Evidence(BaseModel):
@@ -137,6 +150,8 @@ class ScanReport(BaseModel):
     graph: DependencyGraph | None = None
     scan_id: str | None = None
     timestamp: str | None = None
+    root_causes: list[dict[str, Any]] = Field(default_factory=list)
+    finding_relationships: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class ScanHistorySummary(BaseModel):

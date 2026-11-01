@@ -455,6 +455,7 @@ def analyze(calls: list[ApiCall], routes: list[ApiRoute]) -> list[Finding]:
                     evidence=evidence,
                     details={
                         "frontend_method": call.method,
+                        "backend_methods": sorted({r.method for r in same_path}),
                         "path": call.path,
                         "normalized_path": _normalise(call.path),
                     },
@@ -621,6 +622,54 @@ def analyze(calls: list[ApiCall], routes: list[ApiRoute]) -> list[Finding]:
                 )
                 findings.extend(res_findings)
 
+            # Rule API011: Required Query Parameter Missing in Frontend Call
+            if route.required_query_params:
+                call_query_str = call.path.split("?")[1] if "?" in call.path else ""
+                call_queries = {p.split("=")[0] for p in call_query_str.split("&") if p}
+                call_src = call.source
+                for req_q in route.required_query_params:
+                    found_in_src = (
+                        f"?{req_q}=" in call_src
+                        or f"&{req_q}=" in call_src
+                        or f"?{req_q}" in call_src
+                        or f"'{req_q}'" in call_src
+                        or f'"{req_q}"' in call_src
+                        or f"{req_q}:" in call_src
+                    )
+                    if not (req_q in call_queries or found_in_src):
+                        fid = hashlib.sha1(f"API011:{_normalise_file(call.file)}:{_normalise_file(route.file)}:{call.method}:{_normalise(route.path)}:{req_q}".encode()).hexdigest()[:12]
+                        findings.append(Finding(
+                            id=fid,
+                            rule_id="API011",
+                            title=f"Missing required query parameter '{req_q}'",
+                            severity="medium",
+                            confidence=0.88,
+                            category="Query Parameters",
+                            message=f"Frontend calls {call.method} {call.path} without required query parameter '{req_q}' expected by backend route {route.path}.",
+                            recommendation=f"Include '{req_q}' in the query string: e.g. '{call.path}?{req_q}=...'.",
+                            evidence=[call_evidence, route_evidence],
+                            details={"query_param": req_q, "method": call.method, "path": call.path},
+                        ))
+
+            # Rule API012: Missing Authentication Header in Secured Endpoint Call
+            if route.is_authenticated:
+                call_src = call.source.lower()
+                has_auth = getattr(call, "has_auth_header", False) or any(k in call_src for k in ("auth", "token", "bearer", "authorization", "credential"))
+                if not has_auth:
+                    fid = hashlib.sha1(f"API012:{_normalise_file(call.file)}:{_normalise_file(route.file)}:{call.method}:{_normalise(route.path)}".encode()).hexdigest()[:12]
+                    findings.append(Finding(
+                        id=fid,
+                        rule_id="API012",
+                        title="Secured backend endpoint called without authentication header",
+                        severity="high",
+                        confidence=0.88,
+                        category="Authentication",
+                        message=f"Backend endpoint {call.method} {route.path} requires authentication, but frontend call passes no Authorization header or authentication credentials.",
+                        recommendation="Pass an Authorization header (e.g. 'Bearer <token>') or include auth credentials in the request options.",
+                        evidence=[call_evidence, route_evidence],
+                        details={"method": call.method, "path": call.path, "route_file": route.file},
+                    ))
+
     return findings
 
 
@@ -642,6 +691,54 @@ def _relative_to_root(path_str: str, root: Path) -> str:
         return Path(path_str).name
 
 
+def _check_websocket_integration(frontend_root: Path, routes: list[ApiRoute]) -> list[Finding]:
+    """Detect unmatched WebSocket endpoints between frontend client and backend routes (INT002)."""
+    findings: list[Finding] = []
+    if not frontend_root.exists():
+        return findings
+
+    ws_routes = {_normalise(r.path) for r in routes if r.method == "WEBSOCKET"}
+    ws_pattern = re.compile(r"""\b(?:new\s+WebSocket|useWebSocket)\s*\(\s*['"`]([^\r\n'"`]+)['"`]""")
+
+    import os
+    for dirpath, dirnames, filenames in os.walk(frontend_root, followlinks=False):
+        dirnames[:] = [d for d in dirnames if d not in {".git", "node_modules", ".venv", "dist", "build"}]
+        for fname in filenames:
+            if fname.endswith((".ts", ".tsx", ".js", ".jsx")):
+                file_path = Path(dirpath) / fname
+                try:
+                    content = file_path.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                lines = content.splitlines()
+                for m in ws_pattern.finditer(content):
+                    raw_url = m.group(1).strip()
+                    if not raw_url or "${" in raw_url:
+                        continue
+                    # Extract path from URL (e.g. ws://localhost:8000/ws/feed -> /ws/feed)
+                    path_part = re.sub(r"^wss?://[^/]+", "", raw_url)
+                    if not path_part.startswith("/"):
+                        path_part = "/" + path_part
+                    norm_path = _normalise(path_part)
+                    if norm_path not in ws_routes:
+                        lineno = content.count("\n", 0, m.start()) + 1
+                        snippet = lines[lineno - 1].strip() if 0 < lineno <= len(lines) else f"new WebSocket('{raw_url}')"
+                        fid = hashlib.sha1(f"INT002:{_normalise_file(str(file_path))}:{lineno}:{norm_path}".encode()).hexdigest()[:12]
+                        findings.append(Finding(
+                            id=fid,
+                            rule_id="INT002",
+                            title=f"Unmatched WebSocket endpoint '{norm_path}'",
+                            severity="high",
+                            confidence=0.88,
+                            category="Integration",
+                            message=f"Frontend initiates WebSocket connection to '{raw_url}', but no backend route declares @app.websocket('{norm_path}').",
+                            recommendation=f"Implement a WebSocket handler at '{norm_path}' on the backend, or align the frontend connection URL.",
+                            evidence=[Evidence(role="frontend", file=str(file_path), line=lineno, source=snippet)],
+                            details={"raw_url": raw_url, "normalized_path": norm_path},
+                        ))
+    return findings
+
+
 def scan_project(
     project_path: str,
     openapi_path: str | None = None,
@@ -654,19 +751,49 @@ def scan_project(
         raise ValueError(f"Project path is not a directory: {root}")
 
     # Monorepo layout discovery with root fallback
-    frontend_root = root / "frontend" / "src"
-    if not frontend_root.exists():
-        frontend_root = root / "frontend"
-    if not frontend_root.exists():
-        frontend_root = root
+    candidates_fe = [
+        root / "frontend" / "src",
+        root / "frontend",
+        root / "client" / "src",
+        root / "client",
+        root / "web" / "src",
+        root / "web",
+        root / "ui" / "src",
+        root / "ui",
+        root / "apps" / "web",
+        root / "apps" / "client",
+        root / "packages" / "frontend",
+        root / "packages" / "client",
+    ]
+    if (root / "src").is_dir() and any((root / d).is_dir() for d in ("server", "backend", "api")):
+        candidates_fe.insert(0, root / "src")
 
-    backend_root = root / "backend"
-    if not backend_root.exists():
-        backend_root = root
+    frontend_root = root
+    for cand in candidates_fe:
+        if cand.is_dir():
+            frontend_root = cand
+            break
+
+    candidates_be = [
+        root / "backend",
+        root / "server",
+        root / "api",
+        root / "services",
+        root / "apps" / "api",
+        root / "apps" / "server",
+        root / "packages" / "backend",
+        root / "packages" / "server",
+    ]
+    backend_root = root
+    for cand in candidates_be:
+        if cand.is_dir():
+            backend_root = cand
+            break
 
     from .frontend import extract_frontend_models, extract_frontend_calls
     from .backend import extract_backend_models, extract_backend_routes
     from .graph import build_dependency_graph
+    from .root_cause import analyze_root_causes
     from .models import OpenApiSpecInfo
     from .openapi import (
         find_conventional_spec,
@@ -695,6 +822,13 @@ def scan_project(
     # Backend static diagnostics (BE001)
     from .backend_diagnostics import analyze_backend_diagnostics as _analyze_backend
     findings = findings + _analyze_backend(root)
+
+    # WebSocket Integration diagnostics (INT002)
+    findings = findings + _check_websocket_integration(frontend_root, routes)
+
+    # Build & Dependency diagnostics (BLD001, BLD002, BLD003)
+    from .build_diagnostics import analyze_build_diagnostics as _analyze_build
+    findings = findings + _analyze_build(root)
 
     # Optional OpenAPI Discovery & Cross-Validation
     spec_file: Path | None = None
@@ -740,7 +874,15 @@ def scan_project(
         spec_info_dict = spec_info.model_dump()
         disagreements_list = [d.model_dump() for d in disagreements]
 
-    # Build dependency graph linking calls, routes, schemas, and findings
+    # Discover relationships and root causes among findings
+    finding_relationships, root_causes = analyze_root_causes(
+        findings=findings,
+        calls=calls,
+        routes=routes,
+        root_path=root,
+    )
+
+    # Build dependency graph linking calls, routes, schemas, findings, and root causes
     graph = build_dependency_graph(
         calls=calls,
         routes=routes,
@@ -748,6 +890,7 @@ def scan_project(
         be_models=be_models,
         findings=findings,
         root_path=root,
+        root_causes=root_causes,
     )
 
     # Convert evidence paths to project-relative paths, making copies to avoid shared mutation
@@ -773,5 +916,7 @@ def scan_project(
         "frontend_calls": len(calls),
         "backend_routes": len(routes),
         "findings": formatted_findings,
+        "root_causes": [rc.model_dump() for rc in root_causes],
+        "finding_relationships": [fr.model_dump() for fr in finding_relationships],
         "graph": graph.model_dump(),
     }

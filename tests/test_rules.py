@@ -353,3 +353,45 @@ def test_demo_fixture_scan():
     # Verify that valid route (/api/health) did NOT produce any findings
     for finding in res["findings"]:
         assert "/api/health" not in finding["message"]
+
+
+def test_rule_api011_missing_required_query_param():
+    calls = [ApiCall(method="GET", path="/api/items", file="frontend/api.ts", line=5, source="fetch('/api/items')")]
+    routes = [ApiRoute(
+        method="GET",
+        path="/api/items",
+        file="backend/main.py",
+        line=10,
+        source="@app.get('/api/items')",
+        required_query_params=["category"],
+    )]
+    findings = analyze(calls, routes)
+    api011 = [f for f in findings if f.rule_id == "API011"]
+    assert len(api011) == 1
+    assert "category" in api011[0].message
+    assert api011[0].severity == "medium"
+
+    calls_ok = [ApiCall(method="GET", path="/api/items?category=books", file="frontend/api.ts", line=5, source="fetch('/api/items?category=books')")]
+    findings_ok = analyze(calls_ok, routes)
+    assert not any(f.rule_id == "API011" for f in findings_ok)
+
+
+def test_rule_api012_missing_auth_header():
+    calls = [ApiCall(method="GET", path="/api/secure/profile", file="frontend/api.ts", line=8, source="fetch('/api/secure/profile')")]
+    routes = [ApiRoute(
+        method="GET",
+        path="/api/secure/profile",
+        file="backend/main.py",
+        line=15,
+        source="@app.get('/api/secure/profile')",
+        is_authenticated=True,
+    )]
+    findings = analyze(calls, routes)
+    api012 = [f for f in findings if f.rule_id == "API012"]
+    assert len(api012) == 1
+    assert "authentication" in api012[0].message.lower()
+    assert api012[0].severity == "high"
+
+    calls_auth = [ApiCall(method="GET", path="/api/secure/profile", file="frontend/api.ts", line=8, source="fetch('/api/secure/profile', { headers: { Authorization: token } })", has_auth_header=True)]
+    findings_auth = analyze(calls_auth, routes)
+    assert not any(f.rule_id == "API012" for f in findings_auth)

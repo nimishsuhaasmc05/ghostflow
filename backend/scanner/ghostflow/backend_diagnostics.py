@@ -5,6 +5,14 @@ BE001 — Unresolved Local Python Imports
     be resolved to an existing Python module (.py) or package directory on disk,
     as well as path traversal attempts outside the scanned project root.
 
+BE002 — Missing Symbol in Local Python Module
+    Detects imported functions, classes, or attributes from local modules
+    that are not defined in the target module.
+
+BE003 — Unbound Route Path Parameter in Handler Signature
+    Detects FastAPI/Starlette route declarations containing path parameters
+    (e.g., '{item_id}') that are missing from the handler function's arguments.
+
 Design constraints:
 - Never execute scanned source code.
 - Never import project modules at runtime or use importlib.
@@ -21,6 +29,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -462,6 +471,69 @@ def analyze_backend_diagnostics(root: Path) -> list[Finding]:
                         status=status,
                         detail=detail,
                     )
+                elif status == "ok" and detail and detail.endswith(".py"):
+                    target_file = Path(detail)
+                    if target_file.is_file() and target_file.resolve() != importer.resolve():
+                        target_symbols, has_dynamic = _get_module_symbols(target_file)
+                        if not has_dynamic and target_symbols:
+                            for sym in imported_names:
+                                if sym not in target_symbols and not (target_file.name == "__init__.py" and (target_file.parent / f"{sym}.py").is_file()):
+                                    fid = hashlib.sha1(f"BE002:{_normalise_file(str(importer))}:{lineno}:{sym}".encode()).hexdigest()[:12]
+                                    if fid not in seen_ids:
+                                        seen_ids.add(fid)
+                                        source_snippet = lines[lineno - 1].strip() if 0 < lineno <= len(lines) else f"from {import_spec} import {sym}"
+                                        findings.append(Finding(
+                                            id=fid,
+                                            rule_id="BE002",
+                                            title=f"Missing symbol '{sym}' in local module '{target_file.name}'",
+                                            severity="high",
+                                            confidence=0.92,
+                                            category="Backend Diagnostics",
+                                            message=f"'{importer.name}' imports '{sym}' from local module '{target_file.name}', but '{target_file.name}' does not define '{sym}'.",
+                                            recommendation=f"Define '{sym}' in '{target_file.name}', or update the import in '{importer.name}'.",
+                                            evidence=[
+                                                Evidence(role="backend", file=str(importer), line=lineno, source=source_snippet),
+                                                Evidence(role="backend", file=str(target_file), line=1, source=f"# Target module {target_file.name}"),
+                                            ],
+                                            details={"symbol": sym, "module": import_spec, "target_file": str(target_file)},
+                                        ))
+
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for dec in node.decorator_list:
+                    if isinstance(dec, ast.Call) and isinstance(dec.func, ast.Attribute):
+                        if dec.func.attr.lower() in ("get", "post", "put", "delete", "patch", "options", "head", "websocket"):
+                            route_path = None
+                            if dec.args and isinstance(dec.args[0], ast.Constant) and isinstance(dec.args[0].value, str):
+                                route_path = dec.args[0].value
+                            else:
+                                for kw in dec.keywords:
+                                    if kw.arg == "path" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                                        route_path = kw.value.value
+                                        break
+                            if route_path and "{" in route_path:
+                                path_params = re.findall(r"\{([^{}]+)\}", route_path)
+                                if path_params and not node.args.vararg and not node.args.kwarg:
+                                    func_args = {arg.arg for arg in node.args.args} | {arg.arg for arg in node.args.kwonlyargs}
+                                    for p in path_params:
+                                        if p not in func_args:
+                                            fid = hashlib.sha1(f"BE003:{_normalise_file(str(importer))}:{node.lineno}:{p}".encode()).hexdigest()[:12]
+                                            if fid not in seen_ids:
+                                                seen_ids.add(fid)
+                                                source_snippet = lines[node.lineno - 1].strip() if 0 < node.lineno <= len(lines) else f"def {node.name}(...)"
+                                                findings.append(Finding(
+                                                    id=fid,
+                                                    rule_id="BE003",
+                                                    title=f"Path parameter '{p}' missing from handler '{node.name}'",
+                                                    severity="high",
+                                                    confidence=0.96,
+                                                    category="Backend Diagnostics",
+                                                    message=f"Route path '{route_path}' specifies path parameter '{{{p}}}', but handler function '{node.name}' does not include '{p}' in its arguments. FastAPI/Starlette will fail to bind this parameter.",
+                                                    recommendation=f"Add '{p}' as a parameter to function '{node.name}'.",
+                                                    evidence=[
+                                                        Evidence(role="backend", file=str(importer), line=node.lineno, source=source_snippet),
+                                                    ],
+                                                    details={"parameter": p, "route_path": route_path, "function": node.name},
+                                                ))
 
     return findings
 

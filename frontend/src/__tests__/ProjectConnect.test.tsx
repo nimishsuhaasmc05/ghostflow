@@ -106,7 +106,54 @@ describe('ProjectConnect Component', () => {
         'https://github.com/hcp-uw/react-fastapi-starter-template'
       );
       expect(screen.getByText(/hcp-uw \/ react-fastapi-starter-template/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Launch Secure Remote Scan/i })).toBeInTheDocument();
     });
+  });
+
+  it('launches secure remote scan when Launch Secure Remote Scan button is clicked', async () => {
+    (api.validateGitHubRepo as any).mockResolvedValue({
+      valid: true,
+      url: 'https://github.com/hcp-uw/react-fastapi-starter-template',
+      normalized_url: 'https://github.com/hcp-uw/react-fastapi-starter-template',
+      owner: 'hcp-uw',
+      repo: 'react-fastapi-starter-template',
+      message: 'Validated public GitHub repository hcp-uw/react-fastapi-starter-template',
+      can_scan_immediately: false,
+      suggested_local_path: null,
+      read_only: true,
+    });
+
+    render(
+      <ProjectConnect
+        onSelectProject={mockOnSelectProject}
+        onClose={mockOnClose}
+      />
+    );
+
+    const githubTab = screen.getByRole('tab', { name: /GitHub Repository/i });
+    fireEvent.click(githubTab);
+
+    const input = screen.getByLabelText(/GitHub repository URL/i);
+    fireEvent.change(input, {
+      target: { value: 'https://github.com/hcp-uw/react-fastapi-starter-template' },
+    });
+
+    const validateBtn = screen.getByRole('button', { name: /Validate/i });
+    fireEvent.click(validateBtn);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Launch Secure Remote Scan/i })).toBeInTheDocument();
+    });
+
+    const scanBtn = screen.getByRole('button', { name: /Launch Secure Remote Scan/i });
+    fireEvent.click(scanBtn);
+
+    expect(mockOnSelectProject).toHaveBeenCalledWith(
+      'https://github.com/hcp-uw/react-fastapi-starter-template',
+      undefined,
+      true,
+      true
+    );
   });
 
   it('shows error message when GitHub URL validation fails', async () => {

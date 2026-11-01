@@ -392,13 +392,51 @@ def _cfg002_findings(root: Path) -> list[Finding]:
         except OSError:
             continue
 
-        for lineno, line in enumerate(text.splitlines(), 1):
-            # Skip lines that look like they use env vars to set the base URL
+        lines = text.splitlines()
+        in_block_comment = False
+
+        for lineno, line in enumerate(lines, 1):
             stripped = line.strip()
-            if "process.env." in stripped or "import.meta.env." in stripped:
+
+            # Track multi-line block comments
+            if in_block_comment:
+                if "*/" in stripped:
+                    in_block_comment = False
+                continue
+            if stripped.startswith("/*"):
+                if "*/" not in stripped:
+                    in_block_comment = True
                 continue
 
-            for m in _LOCALHOST_URL_RE.finditer(line):
+            # Skip single-line comment lines
+            if stripped.startswith(("//", "*", "#")):
+                continue
+
+            # Strip inline comments (excluding http:// and https://) before searching for URLs
+            clean_line = re.sub(r"(?<!:)//.*$", "", line)
+
+            stripped_clean = clean_line.strip()
+            # Skip lines that directly use env vars
+            if "process.env." in stripped_clean or "import.meta.env." in stripped_clean:
+                continue
+
+            # Check if this line is a multi-line continuation of an env var fallback
+            is_env_continuation = False
+            for prev_idx in range(lineno - 2, max(-1, lineno - 4), -1):
+                prev_line = lines[prev_idx].strip()
+                if not prev_line:
+                    continue
+                if prev_line.endswith(";"):
+                    break
+                if "process.env." in prev_line or "import.meta.env." in prev_line:
+                    is_env_continuation = True
+                    break
+                if prev_line.endswith(("{", "}", ";")):
+                    break
+            if is_env_continuation:
+                continue
+
+            for m in _LOCALHOST_URL_RE.finditer(clean_line):
                 url = m.group(1)
 
                 # Extract port if present
@@ -410,9 +448,13 @@ def _cfg002_findings(root: Path) -> list[Finding]:
                 if url.startswith("/"):
                     continue
 
-                confidence = 0.65
-                if port and port in _DEV_PORTS:
-                    confidence = 0.75
+                # Check if it's an ambiguous config property fallback (e.g. config.apiUrl || 'http://localhost...')
+                config_context = stripped_clean
+                if lineno > 1 and not lines[lineno - 2].strip().endswith(";"):
+                    config_context = lines[lineno - 2].strip() + " " + stripped_clean
+                is_ambiguous_config = bool(re.search(r"\b(?:config|options|settings|env|conf)\.[a-zA-Z0-9_]+\s*(?:\|\||\?\?)", config_context))
+
+                confidence = 0.50 if is_ambiguous_config else (0.75 if (port and port in _DEV_PORTS) else 0.65)
 
                 fid = hashlib.sha1(
                     f"CFG002:{_normalise_file(str(path))}:{lineno}:{url}".encode()
@@ -452,9 +494,129 @@ def _cfg002_findings(root: Path) -> list[Finding]:
                             "url": url,
                             "port": port,
                             "is_common_dev_port": port in _DEV_PORTS if port else False,
+                            **({"uncertainty": "URL used as fallback for configuration property"} if is_ambiguous_config else {}),
                         },
                     )
                 )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# CFG003 — Incompatible CORS Configuration
+# ---------------------------------------------------------------------------
+
+
+def _cfg003_findings(root: Path) -> list[Finding]:
+    """Detect incompatible CORS configuration: allow_origins=['*'] with allow_credentials=True."""
+    findings: list[Finding] = []
+    py_files = _iter_files(root, (".py",))
+    import ast
+
+    for f in py_files:
+        try:
+            content = f.read_text(encoding="utf-8", errors="replace")
+            tree = ast.parse(content, filename=str(f))
+        except (SyntaxError, UnicodeDecodeError, OSError):
+            continue
+
+        lines = content.splitlines()
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                is_cors = False
+                if isinstance(node.func, ast.Attribute) and node.func.attr == "add_middleware":
+                    if node.args and isinstance(node.args[0], ast.Name) and "CORS" in node.args[0].id:
+                        is_cors = True
+                elif isinstance(node.func, ast.Name) and "CORS" in node.func.id:
+                    is_cors = True
+
+                if is_cors:
+                    has_creds = False
+                    has_wildcard_origin = False
+                    for kw in node.keywords:
+                        if kw.arg == "allow_credentials" and isinstance(kw.value, ast.Constant) and kw.value.value is True:
+                            has_creds = True
+                        elif kw.arg == "allow_origins":
+                            if isinstance(kw.value, (ast.List, ast.Tuple, ast.Set)):
+                                for elt in kw.value.elts:
+                                    if isinstance(elt, ast.Constant) and elt.value == "*":
+                                        has_wildcard_origin = True
+                            elif isinstance(kw.value, ast.Constant) and kw.value.value == "*":
+                                has_wildcard_origin = True
+
+                    if has_creds and has_wildcard_origin:
+                        lineno = node.lineno
+                        snippet = lines[lineno - 1].strip() if 0 < lineno <= len(lines) else "add_middleware(CORSMiddleware)"
+                        fid = hashlib.sha1(f"CFG003:{_normalise_file(str(f))}:{lineno}".encode()).hexdigest()[:12]
+                        findings.append(Finding(
+                            id=fid,
+                            rule_id="CFG003",
+                            title="Incompatible CORS configuration (Wildcard origin with credentials)",
+                            severity="high",
+                            confidence=0.96,
+                            category="Configuration",
+                            message="CORSMiddleware is configured with allow_origins=['*'] and allow_credentials=True. Modern browsers reject cross-origin requests with credentials when the Access-Control-Allow-Origin header is a wildcard ('*').",
+                            recommendation="Specify explicit origins in allow_origins (e.g. ['http://localhost:3000']) or set allow_credentials=False.",
+                            evidence=[Evidence(role="backend", file=str(f), line=lineno, source=snippet)],
+                            details={"file": str(f), "lineno": lineno},
+                        ))
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# CFG004 — Missing Tooling Configuration
+# ---------------------------------------------------------------------------
+
+
+def _cfg004_findings(root: Path) -> list[Finding]:
+    """Detect missing tsconfig.json when a TypeScript project manifest is present."""
+    findings: list[Finding] = []
+    # Check for package.json that declares typescript
+    pkg_file = root / "package.json"
+    if not pkg_file.is_file():
+        pkg_file = root / "frontend" / "package.json"
+    if not pkg_file.is_file():
+        return findings
+
+    try:
+        import json
+        doc = json.loads(pkg_file.read_text(encoding="utf-8", errors="replace"))
+        all_deps = set()
+        for k in ("dependencies", "devDependencies", "peerDependencies"):
+            if isinstance(doc.get(k), dict):
+                all_deps.update(doc[k].keys())
+        scripts_str = str(doc.get("scripts", {})).lower()
+        has_ts = "typescript" in all_deps or "tsc" in scripts_str
+    except Exception:
+        has_ts = False
+
+    if not has_ts:
+        return findings
+
+    ts_files = _iter_files(root, (".ts", ".tsx"))
+    app_ts = [f for f in ts_files if not any(part in _CFG002_SKIP_PARENT_DIRS for part in f.parts)]
+    if app_ts:
+        has_config = (
+            (root / "tsconfig.json").is_file()
+            or (root / "frontend" / "tsconfig.json").is_file()
+            or (root / "jsconfig.json").is_file()
+            or (root / "frontend" / "jsconfig.json").is_file()
+        )
+        if not has_config:
+            sample_file = app_ts[0]
+            fid = hashlib.sha1(f"CFG004:{_normalise_file(str(root))}:tsconfig".encode()).hexdigest()[:12]
+            findings.append(Finding(
+                id=fid,
+                rule_id="CFG004",
+                title="Missing TypeScript configuration (tsconfig.json)",
+                severity="low",
+                confidence=0.90,
+                category="Configuration",
+                message="TypeScript source files (.ts/.tsx) and typescript dependencies are present in package.json, but neither tsconfig.json nor jsconfig.json was found in the project root or frontend directory.",
+                recommendation="Create a tsconfig.json file to configure module resolution and compiler options.",
+                evidence=[Evidence(role="frontend", file=str(sample_file), line=1, source=f"// TypeScript file {sample_file.name}")],
+                details={"root": str(root), "sample_ts_file": str(sample_file)},
+            ))
     return findings
 
 
@@ -464,7 +626,7 @@ def _cfg002_findings(root: Path) -> list[Finding]:
 
 
 def analyze_config(root: Path) -> list[Finding]:
-    """Run CFG001 and CFG002 against the project root.
+    """Run CFG001, CFG002, CFG003, and CFG004 against the project root.
 
     Args:
         root: Resolved absolute path to the project directory.
@@ -476,7 +638,6 @@ def analyze_config(root: Path) -> list[Finding]:
     try:
         findings.extend(_cfg001_findings(root))
     except Exception as exc:  # pragma: no cover
-        # Never let a config analysis error break the whole scan
         import warnings
         warnings.warn(f"CFG001 analysis failed: {exc}", stacklevel=2)
     try:
@@ -484,4 +645,14 @@ def analyze_config(root: Path) -> list[Finding]:
     except Exception as exc:  # pragma: no cover
         import warnings
         warnings.warn(f"CFG002 analysis failed: {exc}", stacklevel=2)
+    try:
+        findings.extend(_cfg003_findings(root))
+    except Exception as exc:  # pragma: no cover
+        import warnings
+        warnings.warn(f"CFG003 analysis failed: {exc}", stacklevel=2)
+    try:
+        findings.extend(_cfg004_findings(root))
+    except Exception as exc:  # pragma: no cover
+        import warnings
+        warnings.warn(f"CFG004 analysis failed: {exc}", stacklevel=2)
     return findings

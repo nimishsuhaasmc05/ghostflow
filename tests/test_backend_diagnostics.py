@@ -399,3 +399,98 @@ class TestBE001PipelineIntegration:
         # Evidence path should be relative to project root
         assert not Path(f["evidence"][0]["file"]).is_absolute()
         assert "backend/app/broken.py" in f["evidence"][0]["file"].replace("\\", "/")
+
+
+# ---------------------------------------------------------------------------
+# BE002 — Missing Symbol in Local Python Module
+# ---------------------------------------------------------------------------
+
+
+class TestBE002MissingSymbol:
+    def test_detects_missing_function_in_local_module(self, tmp_path: Path) -> None:
+        root = _make_backend_project(tmp_path)
+        be = root / "backend" / "app"
+        _write(be / "service.py", "def existing_worker():\n    pass\n")
+        _write(be / "main.py", "from .service import existing_worker, missing_worker\n")
+
+        findings = analyze_backend_diagnostics(root)
+        be002 = [f for f in findings if f.rule_id == "BE002"]
+        assert len(be002) == 1
+        assert "missing_worker" in be002[0].message
+        assert be002[0].severity == "high"
+        assert be002[0].category == "Backend Diagnostics"
+
+    def test_valid_symbol_import_no_finding(self, tmp_path: Path) -> None:
+        root = _make_backend_project(tmp_path)
+        be = root / "backend" / "app"
+        _write(be / "service.py", "def my_func():\n    pass\nMY_VAR = 123\n")
+        _write(be / "main.py", "from .service import my_func, MY_VAR\n")
+
+        findings = analyze_backend_diagnostics(root)
+        be002 = [f for f in findings if f.rule_id == "BE002"]
+        assert len(be002) == 0
+
+    def test_dynamic_getattr_suppresses_be002(self, tmp_path: Path) -> None:
+        root = _make_backend_project(tmp_path)
+        be = root / "backend" / "app"
+        _write(be / "service.py", "def __getattr__(name):\n    return None\n")
+        _write(be / "main.py", "from .service import dynamic_symbol\n")
+
+        findings = analyze_backend_diagnostics(root)
+        be002 = [f for f in findings if f.rule_id == "BE002"]
+        assert len(be002) == 0
+
+
+# ---------------------------------------------------------------------------
+# BE003 — Unbound Route Path Parameter
+# ---------------------------------------------------------------------------
+
+
+class TestBE003UnboundRouteParam:
+    def test_detects_missing_path_param_in_handler(self, tmp_path: Path) -> None:
+        root = _make_backend_project(tmp_path)
+        be = root / "backend" / "app"
+        _write(be / "main.py", """from fastapi import FastAPI
+app = FastAPI()
+
+@app.get("/items/{item_id}")
+def read_item():
+    return {"status": "ok"}
+""")
+
+        findings = analyze_backend_diagnostics(root)
+        be003 = [f for f in findings if f.rule_id == "BE003"]
+        assert len(be003) == 1
+        assert "item_id" in be003[0].message
+        assert be003[0].severity == "high"
+        assert be003[0].category == "Backend Diagnostics"
+
+    def test_valid_path_param_in_handler_no_finding(self, tmp_path: Path) -> None:
+        root = _make_backend_project(tmp_path)
+        be = root / "backend" / "app"
+        _write(be / "main.py", """from fastapi import FastAPI
+app = FastAPI()
+
+@app.get("/items/{item_id}")
+def read_item(item_id: int):
+    return {"id": item_id}
+""")
+
+        findings = analyze_backend_diagnostics(root)
+        be003 = [f for f in findings if f.rule_id == "BE003"]
+        assert len(be003) == 0
+
+    def test_kwargs_suppresses_be003(self, tmp_path: Path) -> None:
+        root = _make_backend_project(tmp_path)
+        be = root / "backend" / "app"
+        _write(be / "main.py", """from fastapi import FastAPI
+app = FastAPI()
+
+@app.get("/items/{item_id}")
+def read_item(**kwargs):
+    return kwargs
+""")
+
+        findings = analyze_backend_diagnostics(root)
+        be003 = [f for f in findings if f.rule_id == "BE003"]
+        assert len(be003) == 0

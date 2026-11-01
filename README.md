@@ -1,6 +1,6 @@
 # GhostFlow — Local-First API Contract Analyzer
 
-GhostFlow is an evidence-backed, local-first API contract analyzer and repair assistant for **React / TypeScript** frontends and **FastAPI / Pydantic** backends. It detects integration gaps, parameter mismatches, and schema drift statically before runtime, generates surgical diffs with automatic backups, and supports historical comparison and optional OpenAPI specification cross-validation.
+GhostFlow is an evidence-backed, local-first API contract analyzer and repair assistant for **React / TypeScript** frontends and **FastAPI / Express / Python** backends. It detects integration gaps, parameter mismatches, and schema drift statically before runtime, correlates findings into root-cause proposals, generates surgical diffs with automatic backups, supports multi-file atomic transactions, and enables secure remote repository scanning and optional OpenAPI cross-validation.
 
 ---
 
@@ -9,22 +9,23 @@ GhostFlow is an evidence-backed, local-first API contract analyzer and repair as
 ```
                                       +-----------------------------------+
                                       |     Vite + React Dashboard        |
-                                      |  (Interactive Graph & Diff View)  |
+                                      |  (3D Orbit & 2D Graph, Triage,    |
+                                      |   Diff Inspector, Verification)   |
                                       +-----------------+-----------------+
-                                                        |  HTTP (Localhost only)
+                                                        |  HTTP (Strictly Localhost)
                                                         v
                                       +-----------------------------------+
-                                      |    FastAPI Local Backend API      |
-                                      |    (api/main.py, Port 8000)       |
+                                      |    FastAPI Local Backend Service  |
+                                      |    (backend/api/main.py, Port 8000)
                                       +-----------------+-----------------+
                                                         |
                          +------------------------------+------------------------------+
                          |                              |                              |
                          v                              v                              v
              +----------------------+       +----------------------+       +----------------------+
-             |   Frontend Parser    |       |    Backend Parser    |       |   OpenAPI Ingestion  |
-             | TypeScript / Babel   |       | Python AST Extractor |       |  Optional Local Spec |
-             | (Fetch, Axios, etc.) |       | (FastAPI, Pydantic)  |       | (JSON / YAML 3.x/2.0)|
+             |   Frontend Parser    |       |    Backend Parser    |       |   Remote Scanner     |
+             | TypeScript / Babel   |       | Python AST Extractor |       | Shallow Git Clone    |
+             | (Fetch, Axios, etc.) |       | (FastAPI, Express)   |       | Symlink Guard & Lims |
              +-----------+----------+       +-----------+----------+       +-----------+----------+
                          |                              |                              |
                          +------------------------------+------------------------------+
@@ -32,56 +33,73 @@ GhostFlow is an evidence-backed, local-first API contract analyzer and repair as
                                                         v
                                       +-----------------------------------+
                                       |   Cross-Layer Contract Analyzer   |
-                                      |  Rules API001-API010 & OAS001-006 |
+                                      |  24 Rules Across 6 Categories     |
                                       +-----------------+-----------------+
                                                         |
                          +------------------------------+------------------------------+
                          |                              |                              |
                          v                              v                              v
              +----------------------+       +----------------------+       +----------------------+
-             |  Evidence & Graphs   |       | Safe Repair Engine   |       |  Persistent History  |
-             | React Flow Nodes &   |       | Diffs, SHA-256 Hash, |       |   SQLite Database    |
-             | Typed Failure Paths  |       | Backups, & Rollback  |       |  (Versioned Reports) |
+             |  Root-Cause Engine   |       |  Advisory & Repair   |       |  Transaction Engine  |
+             | Evidence Graph Nodes |       | Deterministic & AI   |       | Atomic File Staging, |
+             | Primary vs Derived   |       | Multi-File Proposals |       | Journal, & Rollback  |
              +----------------------+       +----------------------+       +----------------------+
 ```
 
-### Supported Detection Rules (21 Rules Across 5 Categories)
+### Supported Detection Rules (34 Rules Across 7 Categories)
 
-GhostFlow implements **21 deterministic diagnostic rules** covering API contracts, OpenAPI cross-validation, environment configuration, frontend/backend local imports, and cross-layer integration drift:
+GhostFlow implements **34 deterministic diagnostic rules** covering API contracts, OpenAPI cross-validation, environment configuration, build manifests, frontend/backend local imports, and cross-layer integration drift:
 
-#### 1. Core API Contract Rules (API001 – API010)
+#### 1. Core API Contract Rules (API001 – API012)
 | Rule ID | Severity | Description | Autofixable | Category |
 | :--- | :--- | :--- | :---: | :--- |
 | **API001** | High | No matching backend route for frontend API call | No (Diagnostic-only) | Missing Route |
 | **API002** | High | HTTP method mismatch (e.g. `GET` vs `POST`) | **Yes** | Method Mismatch |
 | **API003** | Medium | Path parameter name mismatch (e.g. `{userId}` vs `{user_id}`) | **Yes** | Path Parameter |
 | **API004** | High | Path parameter type mismatch (e.g. `string` vs `int`) | **Yes** | Path Parameter |
-| **API005** | High | Request body payload structure mismatch | No (Diagnostic-only) | Schema Drift |
-| **API006** | High | Request payload missing required backend field | No (Diagnostic-only) | Schema Drift |
-| **API007** | High | Request payload field type mismatch | No (Diagnostic-only) | Schema Drift |
-| **API008** | High | Response model missing field expected by frontend | No (Diagnostic-only) | Schema Drift |
-| **API009** | Medium | Response field type, optionality, or nullability mismatch | No (Diagnostic-only) | Schema Drift |
+| **API005** | High | Request payload missing required backend field | No (Diagnostic-only) | Schema Drift |
+| **API006** | High | Request payload field type mismatch | No (Diagnostic-only) | Schema Drift |
+| **API007** | High | Response payload missing expected frontend field | No (Diagnostic-only) | Schema Drift |
+| **API008** | High | Response payload field type mismatch | No (Diagnostic-only) | Schema Drift |
+| **API009** | Medium | Request/response payload optionality or nullability mismatch | No (Diagnostic-only) | Schema Drift |
 | **API010** | Medium | Duplicate backend route declarations | No (Diagnostic-only) | Ambiguous Route |
+| **API011** | Medium | Missing required query parameter in frontend call | No (Diagnostic-only) | Query Parameters |
+| **API012** | High | Secured backend endpoint called without authentication header | No (Diagnostic-only) | Authentication |
 
 #### 2. OpenAPI Cross-Validation Rules (OAS001 – OAS006)
 When an OpenAPI specification is provided or auto-detected, GhostFlow cross-validates it as secondary contract evidence (all diagnostic-only):
-- **OAS001**: Undocumented backend route (in backend code, missing from specification).
-- **OAS002**: Phantom backend route (in specification, missing from backend implementation).
-- **OAS003**: OpenAPI HTTP method mismatch against backend route.
-- **OAS004**: Path parameter definition mismatch between specification and backend.
-- **OAS005**: Request schema discrepancy between specification and backend Pydantic model.
-- **OAS006**: Response schema discrepancy between specification and backend model.
+- **OAS001**: Frontend call missing from OpenAPI specification.
+- **OAS002**: Specification operation not implemented in backend.
+- **OAS003**: HTTP method disagreement with OpenAPI specification.
+- **OAS004**: Backend request schema missing field required by specification.
+- **OAS005**: Backend response schema missing field documented in specification.
+- **OAS006**: Path parameter naming inconsistency with specification.
 
-#### 3. Configuration Diagnostics (CFG001 – CFG002)
+#### 3. Backend Diagnostics (BE001 – BE003)
+- **BE001**: Unresolved local Python import (broken relative path or missing module).
+- **BE002**: Missing symbol imported from local Python module.
+- **BE003**: Path parameter in backend route not declared in handler function parameters.
+
+#### 4. Frontend Diagnostics (FE001 – FE004)
+- **FE001**: Unresolved frontend local import (missing file or case-sensitivity mismatch in JS/TS).
+- **FE002**: Missing named export imported by frontend file.
+- **FE003**: Missing default export in imported frontend file.
+- **FE004**: Un-interpolated path parameter placeholder in frontend API call (e.g. `/api/users/:id`).
+
+#### 5. Configuration Diagnostics (CFG001 – CFG004)
 - **CFG001**: Environment variable declaration drift (detects keys accessed via `process.env` or `os.environ` absent from `.env.example`).
 - **CFG002**: Hardcoded development URL (`http://localhost:...` or `http://127.0.0.1:...`) in frontend application source code.
+- **CFG003**: Incompatible CORS configuration (wildcard origin combined with credentials).
+- **CFG004**: Missing TypeScript configuration (`tsconfig.json`).
 
-#### 4. Local Import Diagnostics (FE001 & BE001)
-- **FE001**: Unresolved frontend local import (broken relative path, missing file, or case-sensitivity mismatch in JS/TS).
-- **BE001**: Unresolved local Python import (missing package, missing submodule, or missing `__init__.py`).
-
-#### 5. Cross-Layer Integration Diagnostics (INT001)
+#### 6. Cross-Layer Integration Diagnostics (INT001 – INT002)
 - **INT001**: API base path prefix drift (detects when frontend call paths and backend routes differ only by a common prefix like `/api`, `/api/v1`, `/v1`).
+- **INT002**: Unmatched WebSocket endpoint (frontend initiates WebSocket connection to path with no matching backend WebSocket handler).
+
+#### 7. Build & Dependency Diagnostics (BLD001 – BLD003)
+- **BLD001**: Missing package manifest or dependency specification in `package.json`.
+- **BLD002**: Missing / undeclared dependency in requirements manifest.
+- **BLD003**: Circular or unused module dependency in project structure.
 
 ---
 
@@ -402,20 +420,20 @@ python scripts/demo_walkthrough.py
 
 ## Running the Complete Test Suites
 
-### 1. Complete Python Test Suite (258 Tests across 17 Test Files)
-Runs rule tests, AST extractors, graph generator, provenance verification, repair safety, history DB lifecycle, OpenAPI validators, HTTP integration tests, and standalone CLI:
+### 1. Complete Python Backend Test Suite (490 Tests across 27 Test Files)
+Runs all rule tests, AST extractors, root-cause engine, multi-hunk proposal generation, HMAC signing security, atomic transaction execution, crash recovery, AI advisory filters, remote GitHub scanner security, and real-world regression tests:
 ```bash
 pytest -v
 ```
 
-### 2. Frontend Unit & Component Tests (47 Tests across 6 Test Files)
-Runs Vitest unit and integration tests for components, error boundaries, request timeouts, offline backend handling, health status monitoring, graph views, and diff viewer:
+### 2. Frontend Unit & Component Tests (60 Tests across 8 Test Suites)
+Runs Vitest unit and integration tests for dashboard components, 3D WebGL orbit view, 2D React Flow graph, proposal review modal, triage rail, resilience boundaries, OpenAPI parameters, and offline health checks:
 ```bash
 cd frontend
 npm run test
 ```
 
-### 3. Playwright End-to-End Browser Workflows (8 Tests)
+### 3. Playwright End-to-End Browser Workflows
 Validates real browser workflows, scan submissions, graph rendering, responsive viewports, and diff views:
 ```bash
 cd frontend
@@ -440,4 +458,23 @@ npm run build
   - **Static AST Findings**: Verified structural mismatches between frontend code and backend route handlers.
   - **OpenAPI Disagreements**: Drift between source code and API documentation specifications.
   - **Runtime Guarantees**: Static contract correctness does not guarantee runtime server availability, authentication status, or network connectivity.
+
+---
+
+## Architectural Separation: Local Repair vs. Cloud Scanning
+
+| Capability | Local Workstation Execution | Cloud / Hosted Service |
+| :--- | :--- | :--- |
+| **AST Contract Scanning** | Full support (native local directories) | Full support (shallow-cloned public GitHub repos) |
+| **Root-Cause Analysis** | Full support | Full support |
+| **Advisory Proposals** | Full support (Deterministic + AI Advisory) | Read-only guidance preview |
+| **Atomic File Patching** | **Full support** with `.ghostflow/backups` | **Strictly Prohibited (`HTTP 403 Forbidden`)** |
+| **Multi-File Rollback** | **Full support** (byte-for-byte journal restore) | **Strictly Prohibited (`HTTP 403 Forbidden`)** |
+| **Filesystem Safety** | Validated against `GHOSTFLOW_ALLOWED_ROOTS` | In-memory / ephemeral workspace with guaranteed cleanup |
+
+---
+
+## License
+
+GhostFlow is licensed under the [MIT License](LICENSE). Copyright (c) 2026 GhostFlow Contributors.
 

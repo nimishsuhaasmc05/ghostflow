@@ -341,50 +341,71 @@ export function ProjectConnect({
                   </div>
                   <p className="github-msg">{githubResult.message}</p>
 
-                  {githubResult.can_scan_immediately && githubResult.suggested_local_path ? (
-                    <div className="github-ready-box">
-                      <div className="ready-text">
-                        <Check size={14} className="text-lime" />
-                        <span>Matching workspace clone discovered at: <code>{githubResult.suggested_local_path}</code></span>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn-primary"
-                        onClick={() =>
-                          onSelectProject(githubResult.suggested_local_path!, undefined, true, true)
-                        }
-                      >
-                        <span>Scan Cloned Repository</span>
-                        <ArrowRight size={16} />
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="github-clone-instructions">
-                      <div className="instructions-title">
-                        <Terminal size={14} />
-                        <span>Step 1: Clone into workspace for isolated AST analysis</span>
-                      </div>
-                      <div className="command-box">
-                        <code>git clone {githubResult.normalized_url} ../external_repos/{githubResult.repo}</code>
+                  <div className="github-actions-panel" style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      onClick={() =>
+                        onSelectProject(
+                          githubResult.normalized_url || githubUrl.trim(),
+                          openapiPath.trim() || undefined,
+                          autoDetectOpenapi,
+                          true
+                        )
+                      }
+                      style={{ width: '100%', justifyContent: 'center' }}
+                    >
+                      <ShieldCheck size={16} />
+                      <span>Launch Secure Remote Scan</span>
+                      <ArrowRight size={16} />
+                    </button>
+
+                    {githubResult.can_scan_immediately && githubResult.suggested_local_path && (
+                      <div className="github-ready-box" style={{ marginTop: 4 }}>
+                        <div className="ready-text">
+                          <Check size={14} className="text-lime" />
+                          <span>Matching workspace clone discovered at: <code>{githubResult.suggested_local_path}</code></span>
+                        </div>
                         <button
                           type="button"
-                          className="btn-copy"
+                          className="btn-secondary"
                           onClick={() =>
-                            handleCopyClone(
-                              `git clone ${githubResult.normalized_url} ../external_repos/${githubResult.repo}`
-                            )
+                            onSelectProject(githubResult.suggested_local_path!, undefined, true, true)
                           }
-                          title="Copy clone command"
+                          style={{ marginTop: 6 }}
                         >
-                          {copiedClone ? <Check size={14} className="text-lime" /> : <Copy size={14} />}
+                          <span>Scan Discovered Local Clone</span>
+                          <ArrowRight size={14} />
                         </button>
                       </div>
-                      <p className="clone-note">
-                        <ShieldCheck size={13} />
-                        After cloning, you can scan the repository locally with full multi-category AST analysis.
-                      </p>
+                    )}
+                  </div>
+
+                  <div className="github-clone-instructions" style={{ marginTop: 16 }}>
+                    <div className="instructions-title">
+                      <Terminal size={14} />
+                      <span>Optional: Clone manually for offline analysis</span>
                     </div>
-                  )}
+                    <div className="command-box">
+                      <code>git clone {githubResult.normalized_url} ../external_repos/{githubResult.repo}</code>
+                      <button
+                        type="button"
+                        className="btn-copy"
+                        onClick={() =>
+                          handleCopyClone(
+                            `git clone ${githubResult.normalized_url} ../external_repos/${githubResult.repo}`
+                          )
+                        }
+                        title="Copy clone command"
+                      >
+                        {copiedClone ? <Check size={14} className="text-lime" /> : <Copy size={14} />}
+                      </button>
+                    </div>
+                    <p className="clone-note">
+                      <ShieldCheck size={13} />
+                      Remote scans run in an isolated shallow workspace without executing repository code.
+                    </p>
+                  </div>
                 </div>
               )}
 

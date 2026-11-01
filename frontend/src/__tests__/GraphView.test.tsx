@@ -57,4 +57,30 @@ describe('GraphView Component', () => {
     expect(screen.queryByText(/Path:/)).not.toBeInTheDocument();
     expect(screen.getByTestId('rf__wrapper')).toBeInTheDocument();
   });
+
+  it('switches to 3D Orbit view and allows switching back to 2D via fallback or toolbar', () => {
+    render(
+      <GraphView
+        graph={mockScanReport.graph!}
+        selectedFinding={mockFinding1}
+        selectedNode={null}
+        onSelectNode={vi.fn()}
+        onSelectFinding={vi.fn()}
+        findings={[mockFinding1]}
+      />
+    );
+
+    const toggle3D = screen.getByRole('button', { name: /3D Orbit/i });
+    fireEvent.click(toggle3D);
+
+    // In JSDOM without WebGL context, fallback is rendered with recovery button
+    expect(screen.getByText(/3D Architecture Space/i)).toBeInTheDocument();
+
+    const switch2DBtn = screen.getByRole('button', { name: /Switch to 2D Flow Graph/i });
+    expect(switch2DBtn).toBeInTheDocument();
+    fireEvent.click(switch2DBtn);
+
+    // Confirms return to ReactFlow 2D view
+    expect(screen.getByTestId('rf__wrapper')).toBeInTheDocument();
+  });
 });

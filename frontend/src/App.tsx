@@ -16,6 +16,7 @@ import {
   Network,
   RefreshCw,
   RotateCcw,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -25,14 +26,20 @@ import {
 } from 'lucide-react';
 import {
   ApiError,
+  applyApprovedProposal,
   applyPatch,
+  approveProposal,
   checkHealth,
   deleteScanHistory,
   explainFinding,
+  generateAiAdvisoryProposal,
+  generateDeterministicProposal,
   getScanHistory,
   listScanHistory,
   proposePatch,
+  rejectProposal,
   rollbackPatch,
+  rollbackTransaction,
   scanProject,
 } from './api';
 import { GraphView } from './GraphView';
@@ -48,13 +55,16 @@ import {
 import type {
   Finding,
   GraphNode,
+  IntelligentRepairProposal,
   OpenApiDisagreement,
   PatchProposal,
+  ProposalExecutionResult,
   RepairApplyResult,
   RepairExplanation,
   RollbackResult,
   ScanHistorySummary,
   ScanReport,
+  RootCauseCandidate,
 } from './types';
 
 const DEMO_PATH = './fixtures/demo-project';
@@ -94,6 +104,7 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
   const [projectPath, setProjectPath] = useState(DEMO_PATH);
   const [report, setReport] = useState<ScanReport | null>(null);
   const [selectedFinding, setSelectedFinding] = useState<Finding | null>(null);
+  const [selectedRootCause, setSelectedRootCause] = useState<RootCauseCandidate | null>(null);
   const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -109,7 +120,7 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
   const [showConnectModal, setShowConnectModal] = useState(false);
   const [isReadOnlyRepo, setIsReadOnlyRepo] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<'all' | FindingCategory>('all');
-  const [scanStage, setScanStage] = useState<'idle' | 'validating' | 'analyzing' | 'completed'>('idle');
+  const [scanStage, setScanStage] = useState<'idle' | 'validating' | 'preparing' | 'analyzing' | 'building' | 'completed'>('idle');
   const [scanElapsedSeconds, setScanElapsedSeconds] = useState(0);
   const abortControllerRef = useRef<AbortController | null>(null);
 
@@ -174,6 +185,115 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
   const [rollbackLoading, setRollbackLoading] = useState(false);
   const [rollbackResult, setRollbackResult] = useState<RollbackResult | null>(null);
   const [lastBackupId, setLastBackupId] = useState<string | null>(null);
+
+  // AI Advisory & Multi-File Proposal State
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState('');
+  const [activeProposal, setActiveProposal] = useState<IntelligentRepairProposal | null>(null);
+  const [proposalLoading, setProposalLoading] = useState(false);
+  const [proposalError, setProposalError] = useState('');
+  const [approvalLoading, setApprovalLoading] = useState(false);
+  const [approvalError, setApprovalError] = useState('');
+  const [applyProposalLoading, setApplyProposalLoading] = useState(false);
+  const [executionResult, setExecutionResult] = useState<ProposalExecutionResult | null>(null);
+  const [txRollbackLoading, setTxRollbackLoading] = useState(false);
+  const [optInExternalAi, setOptInExternalAi] = useState(false);
+  const [showRejectForm, setShowRejectForm] = useState(false);
+  const [rejectReasonText, setRejectReasonText] = useState('');
+
+  async function handleGenerateDeterministicProposal(targetId?: string) {
+    const tid = targetId || selectedFinding?.id;
+    if (!tid) return;
+    setProposalLoading(true);
+    setProposalError('');
+    setApprovalError('');
+    setExecutionResult(null);
+    try {
+      const res = await generateDeterministicProposal(projectPath, tid);
+      setActiveProposal(res);
+    } catch (e) {
+      setProposalError(e instanceof Error ? e.message : 'Failed to generate deterministic repair proposal');
+    } finally {
+      setProposalLoading(false);
+    }
+  }
+
+  async function handleGenerateAiAdvisory(targetId?: string) {
+    const tid = targetId || selectedFinding?.id;
+    if (!tid) return;
+    setAiLoading(true);
+    setAiError('');
+    setApprovalError('');
+    setExecutionResult(null);
+    try {
+      const res = await generateAiAdvisoryProposal(projectPath, tid, optInExternalAi);
+      setActiveProposal(res);
+    } catch (e) {
+      setAiError(e instanceof Error ? e.message : 'Failed to generate AI advisory proposal');
+    } finally {
+      setAiLoading(false);
+    }
+  }
+
+  async function handleApproveActiveProposal() {
+    if (!activeProposal) return;
+    setApprovalLoading(true);
+    setApprovalError('');
+    try {
+      const res = await approveProposal(activeProposal.proposal_id, projectPath);
+      setActiveProposal(res);
+    } catch (e) {
+      setApprovalError(e instanceof Error ? e.message : 'Failed to approve proposal');
+    } finally {
+      setApprovalLoading(false);
+    }
+  }
+
+  async function handleRejectActiveProposal() {
+    if (!activeProposal) return;
+    setApprovalLoading(true);
+    setApprovalError('');
+    try {
+      const res = await rejectProposal(activeProposal.proposal_id, projectPath, rejectReasonText);
+      setActiveProposal(res);
+      setShowRejectForm(false);
+      setRejectReasonText('');
+    } catch (e) {
+      setApprovalError(e instanceof Error ? e.message : 'Failed to reject proposal');
+    } finally {
+      setApprovalLoading(false);
+    }
+  }
+
+  async function handleApplyActiveProposal() {
+    if (!activeProposal) return;
+    setApplyProposalLoading(true);
+    setApprovalError('');
+    try {
+      const res = await applyApprovedProposal(activeProposal.proposal_id, projectPath);
+      setExecutionResult(res);
+      setActiveProposal((prev) => (prev ? { ...prev, approval_state: 'applied' } : null));
+      void runScan(projectPath, openapiPath, autoDetectOpenapi, isReadOnlyRepo);
+    } catch (e) {
+      setApprovalError(e instanceof Error ? e.message : 'Failed to apply repair proposal');
+    } finally {
+      setApplyProposalLoading(false);
+    }
+  }
+
+  async function handleRollbackProposalTransaction(txId: string) {
+    setTxRollbackLoading(true);
+    setApprovalError('');
+    try {
+      const res = await rollbackTransaction(txId, projectPath);
+      setExecutionResult(res);
+      void runScan(projectPath, openapiPath, autoDetectOpenapi, isReadOnlyRepo);
+    } catch (e) {
+      setApprovalError(e instanceof Error ? e.message : 'Failed to rollback repair transaction');
+    } finally {
+      setTxRollbackLoading(false);
+    }
+  }
 
   async function loadHistoryList() {
     setHistoryLoading(true);
@@ -271,6 +391,13 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
     setSelectedNode(null);
     setApplyResult(null);
     setRollbackResult(null);
+    setAiError('');
+    setActiveProposal(null);
+    setProposalError('');
+    setApprovalError('');
+    setExecutionResult(null);
+    setShowRejectForm(false);
+    setRejectReasonText('');
     void loadRepairData(f);
   }
 
@@ -289,19 +416,25 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
     customAutoDetect = autoDetectOpenapi,
     isReadOnly = isReadOnlyRepo
   ) {
+    const isRemote = path.trim().startsWith('https://github.com/');
     setLoading(true);
-    setScanStage('validating');
+    setScanStage(isRemote ? 'validating' : 'validating');
     setError('');
     setIsHistorical(false);
-    setIsReadOnlyRepo(isReadOnly);
+    setIsReadOnlyRepo(isReadOnly || isRemote);
     setSelectedDisagreement(null);
     abortControllerRef.current = new AbortController();
 
     try {
-      setScanStage('analyzing');
+      if (isRemote) {
+        setScanStage('preparing');
+      } else {
+        setScanStage('analyzing');
+      }
       const result = (customOpenapiPath.trim() || !customAutoDetect)
         ? await scanProject(path, customOpenapiPath.trim() || undefined, customAutoDetect)
         : await scanProject(path);
+      setScanStage('building');
       setBackendHealth('connected');
       setReport(result);
       setActiveScanId(result.scan_id ?? null);
@@ -416,20 +549,44 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
     };
   }, [report]);
 
-  const filteredFindings = (report?.findings ?? []).filter((f) => {
-    // 1. Severity filter
-    if (filter === 'high' && f.severity !== 'high') return false;
-    if (filter === 'medium' && f.severity !== 'medium') return false;
-    if (filter === 'schema' && !f.category?.includes('Schema')) return false;
+  const [searchQuery, setSearchQuery] = useState('');
 
-    // 2. Category filter
-    if (categoryFilter !== 'all') {
-      const cat = getFindingCategory(f);
-      if (cat !== categoryFilter) return false;
-    }
+  const filteredFindings = useMemo(() => {
+    return (report?.findings ?? []).filter((f) => {
+      // 1. Severity filter
+      if (filter === 'high' && f.severity !== 'high') return false;
+      if (filter === 'medium' && f.severity !== 'medium') return false;
+      if (filter === 'schema' && !f.category?.includes('Schema')) return false;
 
-    return true;
-  });
+      // 2. Category filter
+      if (categoryFilter !== 'all') {
+        const cat = getFindingCategory(f);
+        if (cat !== categoryFilter) return false;
+      }
+
+      // 3. Root-cause isolation filter
+      if (selectedRootCause && !selectedRootCause.finding_ids.includes(f.id)) {
+        return false;
+      }
+
+      // 4. Search query filter
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase().trim();
+        const matchesTitle = f.title.toLowerCase().includes(q);
+        const matchesRule = f.rule_id.toLowerCase().includes(q);
+        const matchesMsg = f.message.toLowerCase().includes(q);
+        const matchesEvidence = f.evidence.some(
+          (ev) =>
+            ev.source.toLowerCase().includes(q) || ev.file.toLowerCase().includes(q)
+        );
+        if (!matchesTitle && !matchesRule && !matchesMsg && !matchesEvidence) {
+          return false;
+        }
+      }
+
+      return true;
+    });
+  }, [report, filter, categoryFilter, selectedRootCause, searchQuery]);
 
   return (
     <div className="shell">
@@ -621,8 +778,14 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
                   <div className="scan-progress-text">
                     <b>
                       {scanStage === 'validating'
-                        ? 'Validating codebase boundaries...'
-                        : 'Analyzing AST calls, routes & schemas...'}
+                        ? 'Validating repository...'
+                        : scanStage === 'preparing'
+                        ? 'Preparing isolated workspace...'
+                        : scanStage === 'analyzing'
+                        ? 'Scanning project...'
+                        : scanStage === 'building'
+                        ? 'Building findings graph...'
+                        : 'Processing scan...'}
                     </b>
                     <span>Processing {projectPath} ({scanElapsedSeconds}s elapsed)</span>
                   </div>
@@ -778,16 +941,94 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
                 })}
               </div>
 
+              {/* Root-Cause Intelligence Matrix (Phase 4) */}
+              {report.root_causes && report.root_causes.length > 0 && (
+                <div className="rc-matrix-section" role="region" aria-label="Root-cause intelligence candidates">
+                  <div className="rc-matrix-header">
+                    <div className="rc-matrix-title-group">
+                      <h3>
+                        <Sparkles size={16} style={{ color: '#f43f5e' }} />
+                        Root-Cause Candidates
+                      </h3>
+                      <span className="rc-order-badge">{report.root_causes.length} identified</span>
+                      <span className="rc-matrix-subtitle">
+                        Deterministic causal groupings identifying shared origins of defects
+                      </span>
+                    </div>
+                    {selectedRootCause && (
+                      <button
+                        type="button"
+                        className="rc-clear-filter-btn"
+                        onClick={() => setSelectedRootCause(null)}
+                      >
+                        <RotateCcw size={12} /> Clear Filter
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="rc-matrix-cards">
+                    {report.root_causes.map((rc) => {
+                      const isSelected = selectedRootCause?.id === rc.id;
+                      const stateClass =
+                        rc.state === 'CONFIRMED' ? 'badge-confirmed' : rc.state === 'LIKELY' ? 'badge-likely' : 'badge-possible';
+                      return (
+                        <div
+                          key={rc.id}
+                          role="button"
+                          tabIndex={0}
+                          className={`rc-card ${isSelected ? 'active' : ''}`}
+                          onClick={() => {
+                            if (isSelected) {
+                              setSelectedRootCause(null);
+                            } else {
+                              setSelectedRootCause(rc);
+                              if (rc.finding_ids.length > 0) {
+                                const firstFinding = report.findings.find((f) => f.id === rc.finding_ids[0]);
+                                if (firstFinding) handleSelectFinding(firstFinding);
+                              }
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              setSelectedRootCause(isSelected ? null : rc);
+                            }
+                          }}
+                        >
+                          <div className="rc-card-top">
+                            <span className="rc-order-badge">#{rc.suggested_order}</span>
+                            <span className={`rc-state-badge ${stateClass}`}>{rc.state}</span>
+                          </div>
+                          <div className="rc-card-title">{rc.title}</div>
+                          <div className="rc-card-desc">{rc.description}</div>
+                          <div className="rc-card-action">
+                            <b>Action:</b> {rc.recommended_action}
+                          </div>
+                          <div className="rc-card-impact">
+                            <span>{rc.impact_summary}</span>
+                            <span>•</span>
+                            <span>{Math.round(rc.confidence * 100)}% conf</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* Interactive Dependency Graph View (Visible in split & graph modes) */}
               {viewMode !== 'list' && (
                 <GraphView
                   graph={report.graph ?? { nodes: [], edges: [] }}
                   selectedFinding={selectedFinding}
+                  selectedRootCause={selectedRootCause}
                   selectedNode={selectedNode}
                   onSelectNode={(node) => {
                     setSelectedNode(node);
                     setPanelTab('details');
-                    if (node?.metadata?.finding_id) {
+                    if (node?.type === 'root_cause' && node.metadata?.root_cause_id) {
+                      const matchedRc = report.root_causes?.find((r) => r.id === node.metadata.root_cause_id);
+                      if (matchedRc) setSelectedRootCause(matchedRc);
+                    } else if (node?.metadata?.finding_id) {
                       const matched = report.findings.find((f) => f.id === node.metadata.finding_id);
                       if (matched) {
                         handleSelectFinding(matched);
@@ -801,6 +1042,7 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
                       setSelectedFinding(null);
                     }
                   }}
+                  onSelectRootCause={setSelectedRootCause}
                   findings={report.findings}
                 />
               )}
@@ -818,6 +1060,46 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
                       <span className="count-badge">
                         {findingGroup === 'source' ? filteredFindings.length : (report.openapi_disagreements?.length ?? 0)}
                       </span>
+                    </div>
+
+                    {selectedRootCause && (
+                      <div className="rc-active-banner">
+                        <div className="rc-active-banner-info">
+                          <Sparkles size={16} style={{ color: '#f43f5e' }} />
+                          <span>
+                            Isolating Root Cause: <b>{selectedRootCause.title}</b> ({selectedRootCause.finding_ids.length} linked issues)
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          className="rc-clear-filter-btn"
+                          onClick={() => setSelectedRootCause(null)}
+                        >
+                          Show All
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="findings-search-row">
+                      <Search size={14} className="findings-search-icon" />
+                      <input
+                        type="text"
+                        className="findings-search-input"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Filter findings by rule, route, or message..."
+                        aria-label="Filter findings"
+                      />
+                      {searchQuery && (
+                        <button
+                          type="button"
+                          className="btn-clear-search"
+                          onClick={() => setSearchQuery('')}
+                          aria-label="Clear search"
+                        >
+                          ×
+                        </button>
+                      )}
                     </div>
 
                     {(report.scan_mode === 'static_and_openapi' || (report.openapi_disagreements && report.openapi_disagreements.length > 0)) && (
@@ -1394,6 +1676,397 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
                                 </div>
                               </div>
                             ) : null}
+
+                            {/* Intelligent Coordinated Repair & AI Advisory Layer */}
+                            <div className="repair-card" style={{ marginTop: 16, border: '1px solid #4a2870', background: '#130d1e' }} data-testid="ai-advisory-card">
+                              <div className="repair-card-title">
+                                <span style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#e9d5ff' }}>
+                                  <Sparkles size={16} style={{ color: '#c084fc' }} /> Intelligent Repair & Advisory
+                                </span>
+                                {activeProposal ? (
+                                  <span className={`repair-status-pill ${activeProposal.approval_state}`} style={{ textTransform: 'uppercase', fontSize: 10 }}>
+                                    {activeProposal.approval_state.replace('_', ' ')}
+                                  </span>
+                                ) : (
+                                  <span className="repair-status-pill" style={{ background: '#2e1065', color: '#e9d5ff', border: '1px solid #7e22ce' }}>
+                                    Multi-File & Root-Cause
+                                  </span>
+                                )}
+                              </div>
+
+                              {!activeProposal && !aiLoading && !proposalLoading && (
+                                <div style={{ padding: '8px 0' }}>
+                                  <p style={{ color: '#94a3b8', fontSize: 12, margin: '4px 0 12px', lineHeight: 1.5 }}>
+                                    Generate an evidence-grounded repair proposal for this finding or root cause. Choose deterministic fix for verified contract mismatches or AI advisory for architectural review.
+                                  </p>
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                                    <button
+                                      className="btn-apply"
+                                      onClick={() => handleGenerateDeterministicProposal()}
+                                      disabled={proposalLoading || isReadOnlyRepo}
+                                      style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: 6,
+                                        background: '#1d4ed8',
+                                        borderColor: '#2563eb',
+                                        cursor: isReadOnlyRepo ? 'not-allowed' : 'pointer',
+                                      }}
+                                    >
+                                      <Wrench size={14} /> Deterministic Coordinated Fix
+                                    </button>
+                                    <button
+                                      className="btn-apply"
+                                      onClick={() => handleGenerateAiAdvisory()}
+                                      disabled={aiLoading || isReadOnlyRepo}
+                                      style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: 6,
+                                        background: '#6b21a8',
+                                        borderColor: '#9333ea',
+                                        cursor: isReadOnlyRepo ? 'not-allowed' : 'pointer',
+                                      }}
+                                    >
+                                      <Sparkles size={14} /> Explain with AI (Advisory)
+                                    </button>
+                                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#cbd5e1', cursor: 'pointer', marginLeft: 4 }}>
+                                      <input
+                                        type="checkbox"
+                                        checked={optInExternalAi}
+                                        onChange={(e) => setOptInExternalAi(e.target.checked)}
+                                      />
+                                      Opt-in to external AI (credentials scrubbed)
+                                    </label>
+                                  </div>
+                                  {isReadOnlyRepo && (
+                                    <span style={{ fontSize: 11, color: '#94a3b8', display: 'block', marginTop: 6 }}>
+                                      (Disabled for read-only sandboxed repositories)
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+
+                              {(aiLoading || proposalLoading) && (
+                                <div className="empty" style={{ padding: '16px 0' }}>
+                                  <span className="spinner" style={{ width: 20, height: 20 }} />
+                                  <b style={{ color: '#e9d5ff' }}>
+                                    {proposalLoading ? 'Generating deterministic multi-file proposal...' : 'Analyzing root-cause evidence with AI safety filter...'}
+                                  </b>
+                                  <span style={{ color: '#a855f7' }}>Verifying AST syntax & bounding file access</span>
+                                </div>
+                              )}
+
+                              {(aiError || proposalError) && (
+                                <div className="error" style={{ marginTop: 8 }}>
+                                  <AlertTriangle size={15} /> {aiError || proposalError}
+                                  <button
+                                    className="btn-recheck"
+                                    onClick={() => handleGenerateAiAdvisory()}
+                                    style={{ marginLeft: 8 }}
+                                  >
+                                    <RefreshCw size={12} /> Retry
+                                  </button>
+                                </div>
+                              )}
+
+                              {approvalError && (
+                                <div className="error" style={{ marginTop: 8 }}>
+                                  <AlertTriangle size={15} /> {approvalError}
+                                </div>
+                              )}
+
+                              {activeProposal && (
+                                <div className="ai-proposal-content" style={{ marginTop: 12 }}>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                                    <span style={{ fontSize: 10, fontFamily: 'DM Mono', color: '#c084fc' }}>
+                                      Proposal ID: {activeProposal.proposal_id.slice(0, 16)}… ({activeProposal.proposal_origin})
+                                    </span>
+                                    <div style={{ display: 'flex', gap: 6 }}>
+                                      <button
+                                        className="btn-recheck"
+                                        onClick={() => handleGenerateAiAdvisory()}
+                                        disabled={aiLoading || proposalLoading}
+                                        style={{ fontSize: 11, padding: '3px 8px' }}
+                                      >
+                                        <RefreshCw size={11} /> Re-analyze
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  <div style={{ color: '#e2e8f0', fontSize: 12, marginBottom: 8, lineHeight: 1.6 }}>
+                                    <b style={{ color: '#e9d5ff' }}>Summary:</b> {activeProposal.summary}
+                                  </div>
+
+                                  {activeProposal.detailed_explanation && (
+                                    <div style={{ color: '#cbd5e1', fontSize: 12, marginBottom: 8, lineHeight: 1.6 }}>
+                                      <b style={{ color: '#e9d5ff' }}>Explanation:</b> {activeProposal.detailed_explanation}
+                                    </div>
+                                  )}
+
+                                  {activeProposal.expected_result && (
+                                    <div style={{ color: '#86efac', fontSize: 11, marginBottom: 8 }}>
+                                      <b>Expected Outcome:</b> {activeProposal.expected_result}
+                                    </div>
+                                  )}
+
+                                  {activeProposal.ai_advisory && (
+                                    <>
+                                      <div style={{ color: '#cbd5e1', fontSize: 12, marginBottom: 12, lineHeight: 1.6 }}>
+                                        <b style={{ color: '#e9d5ff' }}>Root cause:</b> {activeProposal.ai_advisory.root_cause_explanation}
+                                      </div>
+
+                                      {/* Tripartite Analysis */}
+                                      <div className="detail-label" style={{ marginTop: 12, color: '#c084fc' }}>TRIPARTITE ANALYSIS</div>
+                                      <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 8, margin: '8px 0 14px' }}>
+                                        {/* Confirmed Evidence */}
+                                        <div style={{ background: '#0a1d13', border: '1px solid #166534', borderRadius: 6, padding: '8px 10px' }}>
+                                          <div style={{ color: '#4ade80', fontSize: 11, fontWeight: 700, marginBottom: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
+                                            <CheckCircle2 size={13} /> Confirmed Evidence ({activeProposal.ai_advisory.analysis.confirmed_evidence.length})
+                                          </div>
+                                          <ul style={{ margin: 0, paddingLeft: 16, fontSize: 11, color: '#bbf7d0', lineHeight: 1.5 }}>
+                                            {activeProposal.ai_advisory.analysis.confirmed_evidence.map((item, idx) => (
+                                              <li key={idx}>{item}</li>
+                                            ))}
+                                          </ul>
+                                        </div>
+
+                                        {/* AI Inferences */}
+                                        <div style={{ background: '#1e112a', border: '1px solid #6b21a8', borderRadius: 6, padding: '8px 10px' }}>
+                                          <div style={{ color: '#c084fc', fontSize: 11, fontWeight: 700, marginBottom: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
+                                            <Sparkles size={13} /> AI Inferences ({activeProposal.ai_advisory.analysis.ai_inferences.length})
+                                          </div>
+                                          <ul style={{ margin: 0, paddingLeft: 16, fontSize: 11, color: '#e9d5ff', lineHeight: 1.5 }}>
+                                            {activeProposal.ai_advisory.analysis.ai_inferences.map((item, idx) => (
+                                              <li key={idx}>{item}</li>
+                                            ))}
+                                          </ul>
+                                        </div>
+
+                                        {/* Unknown Information */}
+                                        <div style={{ background: '#241a0b', border: '1px solid #854d0e', borderRadius: 6, padding: '8px 10px' }}>
+                                          <div style={{ color: '#facc15', fontSize: 11, fontWeight: 700, marginBottom: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
+                                            <Info size={13} /> Unknown Information ({activeProposal.ai_advisory.analysis.unknown_information.length})
+                                          </div>
+                                          <ul style={{ margin: 0, paddingLeft: 16, fontSize: 11, color: '#fef08a', lineHeight: 1.5 }}>
+                                            {activeProposal.ai_advisory.analysis.unknown_information.map((item, idx) => (
+                                              <li key={idx}>{item}</li>
+                                            ))}
+                                          </ul>
+                                        </div>
+                                      </div>
+
+                                      {/* Confidence Score */}
+                                      <div style={{ display: 'flex', gap: 12, alignItems: 'center', background: '#181226', padding: '8px 10px', borderRadius: 6, marginBottom: 12 }}>
+                                        <div>
+                                          <span style={{ fontSize: 10, color: '#a855f7', textTransform: 'uppercase', fontWeight: 700 }}>Confidence:</span>{' '}
+                                          <span style={{ fontSize: 12, fontWeight: 700, color: activeProposal.ai_advisory.confidence_score >= 0.7 ? '#4ade80' : '#facc15' }}>
+                                            {Math.round(activeProposal.ai_advisory.confidence_score * 100)}%
+                                          </span>
+                                        </div>
+                                        <div style={{ fontSize: 11, color: '#94a3b8' }}>
+                                          {activeProposal.ai_advisory.confidence_explanation}
+                                        </div>
+                                      </div>
+                                    </>
+                                  )}
+
+                                  {/* Multi-File Diffs */}
+                                  {activeProposal.affected_files && activeProposal.affected_files.length > 0 && (
+                                    <div style={{ marginTop: 12 }}>
+                                      <div className="detail-label" style={{ color: '#c084fc' }}>
+                                        PROPOSED CHANGES ({activeProposal.affected_files.length} FILE{activeProposal.affected_files.length !== 1 ? 'S' : ''})
+                                      </div>
+                                      {activeProposal.affected_files.map((file) => (
+                                        <div key={file.rel_path} style={{ marginBottom: 10 }}>
+                                          <div style={{ font: '10px DM Mono', color: '#94a3b8', marginBottom: 4 }}>
+                                            File: <code>{file.rel_path}</code> ({file.hunks.length} hunk{file.hunks.length !== 1 ? 's' : ''})
+                                          </div>
+                                          <DiffViewer diff={file.diff} file={file.rel_path} />
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+
+                                  {/* Execution Result & Verification Report */}
+                                  {executionResult && (
+                                    <div style={{
+                                      marginTop: 12,
+                                      padding: 10,
+                                      borderRadius: 6,
+                                      background: executionResult.success ? '#062d18' : '#331010',
+                                      border: executionResult.success ? '1px solid #16a34a' : '1px solid #dc2626',
+                                    }}>
+                                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 12, color: executionResult.success ? '#4ade80' : '#f87171' }}>
+                                        {executionResult.success ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
+                                        Transaction State: {executionResult.state.toUpperCase()}
+                                      </div>
+                                      {executionResult.verification && (
+                                        <div style={{ marginTop: 6, fontSize: 11, color: '#e2e8f0', lineHeight: 1.5 }}>
+                                          <div><b>Verification:</b> {executionResult.verification.message}</div>
+                                          <div>Resolved Findings: {executionResult.verification.resolved_finding_ids.join(', ') || 'None'}</div>
+                                          {executionResult.verification.still_existing_finding_ids.length > 0 && (
+                                            <div style={{ color: '#facc15' }}>Still Existing: {executionResult.verification.still_existing_finding_ids.join(', ')}</div>
+                                          )}
+                                          {executionResult.verification.introduced_finding_ids.length > 0 && (
+                                            <div style={{ color: '#f87171' }}>Introduced Regressions: {executionResult.verification.introduced_finding_ids.join(', ')}</div>
+                                          )}
+                                        </div>
+                                      )}
+                                      {executionResult.restored_files && executionResult.restored_files.length > 0 && (
+                                        <div style={{ marginTop: 4, fontSize: 11, color: '#fdba74' }}>
+                                          Restored files: {executionResult.restored_files.join(', ')}
+                                        </div>
+                                      )}
+                                      {executionResult.error_message && (
+                                        <div style={{ marginTop: 4, fontSize: 11, color: '#f87171' }}>
+                                          Error: {executionResult.error_message}
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+
+                                  {/* Developer Approval & Lifecycle Controls */}
+                                  <div style={{ marginTop: 14, paddingTop: 10, borderTop: '1px solid #332047' }}>
+                                    {activeProposal.approval_state === 'pending_review' && (
+                                      <div>
+                                        <div style={{ fontSize: 11, color: '#cbd5e1', marginBottom: 8 }}>
+                                          Developer review required. Explicit approval verifies hashes and signs proposal server-side.
+                                        </div>
+                                        <div style={{ display: 'flex', gap: 8 }}>
+                                          <button
+                                            className="btn-apply"
+                                            onClick={handleApproveActiveProposal}
+                                            disabled={approvalLoading || isReadOnlyRepo}
+                                            style={{ background: '#16a34a', borderColor: '#22c55e' }}
+                                          >
+                                            <CheckCircle2 size={14} /> Approve Repair Proposal
+                                          </button>
+                                          <button
+                                            className="btn-recheck"
+                                            onClick={() => setShowRejectForm(!showRejectForm)}
+                                            disabled={approvalLoading}
+                                          >
+                                            <AlertTriangle size={13} /> Reject Proposal
+                                          </button>
+                                        </div>
+                                        {showRejectForm && (
+                                          <div style={{ marginTop: 8, display: 'flex', gap: 6 }}>
+                                            <input
+                                              type="text"
+                                              placeholder="Reason for rejection (optional)"
+                                              value={rejectReasonText}
+                                              onChange={(e) => setRejectReasonText(e.target.value)}
+                                              style={{ flex: 1, padding: '4px 8px', fontSize: 11, borderRadius: 4, background: '#1e293b', color: '#fff', border: '1px solid #475569' }}
+                                            />
+                                            <button
+                                              className="btn-recheck"
+                                              onClick={handleRejectActiveProposal}
+                                              disabled={approvalLoading}
+                                              style={{ color: '#f87171', borderColor: '#dc2626' }}
+                                            >
+                                              Confirm Reject
+                                            </button>
+                                          </div>
+                                        )}
+                                      </div>
+                                    )}
+
+                                    {activeProposal.approval_state === 'approved' && (
+                                      <div>
+                                        <div style={{
+                                          padding: '8px 10px',
+                                          background: '#042f1a',
+                                          border: '1px solid #16a34a',
+                                          borderRadius: 4,
+                                          marginBottom: 8,
+                                          fontSize: 11,
+                                          color: '#86efac',
+                                          display: 'flex',
+                                          alignItems: 'center',
+                                          gap: 6,
+                                        }}>
+                                          <ShieldCheck size={16} />
+                                          <b>Proposal Approved:</b> Developer approved. Ready to apply to project files in a transactional execution.
+                                        </div>
+                                        <div style={{ display: 'flex', gap: 8 }}>
+                                          <button
+                                            className="btn-apply"
+                                            onClick={handleApplyActiveProposal}
+                                            disabled={applyProposalLoading || isReadOnlyRepo}
+                                            style={{ background: '#2563eb', borderColor: '#3b82f6' }}
+                                          >
+                                            <Wrench size={14} />
+                                            {applyProposalLoading ? 'Executing transaction & verifying…' : 'Apply Multi-File Repair'}
+                                          </button>
+                                          <button
+                                            className="btn-recheck"
+                                            onClick={() => setShowRejectForm(!showRejectForm)}
+                                            disabled={applyProposalLoading}
+                                          >
+                                            Cancel / Reject
+                                          </button>
+                                        </div>
+                                        {showRejectForm && (
+                                          <div style={{ marginTop: 8, display: 'flex', gap: 6 }}>
+                                            <input
+                                              type="text"
+                                              placeholder="Reason for cancelling approval"
+                                              value={rejectReasonText}
+                                              onChange={(e) => setRejectReasonText(e.target.value)}
+                                              style={{ flex: 1, padding: '4px 8px', fontSize: 11, borderRadius: 4, background: '#1e293b', color: '#fff', border: '1px solid #475569' }}
+                                            />
+                                            <button
+                                              className="btn-recheck"
+                                              onClick={handleRejectActiveProposal}
+                                              disabled={applyProposalLoading}
+                                              style={{ color: '#f87171', borderColor: '#dc2626' }}
+                                            >
+                                              Confirm Rejection
+                                            </button>
+                                          </div>
+                                        )}
+                                      </div>
+                                    )}
+
+                                    {activeProposal.approval_state === 'applied' && (
+                                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 }}>
+                                        <span style={{ fontSize: 11, color: '#86efac', display: 'flex', alignItems: 'center', gap: 4 }}>
+                                          <CheckCircle2 size={14} /> Applied transactionally.
+                                        </span>
+                                        <button
+                                          className="btn-recheck"
+                                          onClick={() => handleRollbackProposalTransaction(executionResult?.transaction_id || activeProposal.proposal_id)}
+                                          disabled={txRollbackLoading || isReadOnlyRepo}
+                                          style={{ color: '#f97316', borderColor: '#ea580c' }}
+                                        >
+                                          <RotateCcw size={13} />
+                                          {txRollbackLoading ? 'Rolling back…' : '1-Click Rollback Transaction'}
+                                        </button>
+                                      </div>
+                                    )}
+
+                                    {activeProposal.approval_state === 'rejected' && (
+                                      <div style={{ fontSize: 11, color: '#f87171' }}>
+                                        This repair proposal was rejected.
+                                      </div>
+                                    )}
+
+                                    {activeProposal.approval_state === 'stale' && (
+                                      <div style={{ fontSize: 11, color: '#facc15' }}>
+                                        This proposal is stale because files on disk were modified. Please re-generate.
+                                      </div>
+                                    )}
+
+                                    {activeProposal.approval_state === 'expired' && (
+                                      <div style={{ fontSize: 11, color: '#94a3b8' }}>
+                                        This proposal has expired. Please re-generate.
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
                           </div>
                         )}
                       </div>
@@ -1479,13 +2152,24 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
                           Deterministic confidence based on AST parsing and static cross-layer type resolution.
                         </p>
 
-                        <button
-                          className="btn-apply"
-                          style={{ marginTop: 16 }}
-                          onClick={() => setPanelTab('repair')}
-                        >
-                          <Wrench size={15} /> Open Repair Assistant & proposed patch
-                        </button>
+                        <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
+                          <button
+                            className="btn-apply"
+                            onClick={() => setPanelTab('repair')}
+                          >
+                            <Wrench size={15} /> Open Repair Assistant & proposed patch
+                          </button>
+                          <button
+                            className="btn-apply"
+                            style={{ background: '#6b21a8', borderColor: '#9333ea' }}
+                            onClick={() => {
+                              setPanelTab('repair');
+                              void handleGenerateAiAdvisory();
+                            }}
+                          >
+                            <Sparkles size={14} /> Explain with AI
+                          </button>
+                        </div>
                       </div>
                     )
                   ) : (

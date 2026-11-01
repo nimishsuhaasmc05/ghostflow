@@ -464,3 +464,101 @@ class TestFE001RepairSafeguards:
         # Evidence path must be normalized to relative
         assert not Path(fe_finding["evidence"][0]["file"]).is_absolute()
 
+
+# ---------------------------------------------------------------------------
+# FE002 — Missing Named Export
+# ---------------------------------------------------------------------------
+
+
+class TestFE002MissingNamedExport:
+    def test_detects_missing_named_export(self, tmp_path: Path) -> None:
+        root = _make_frontend_project(tmp_path)
+        fe = root / "frontend" / "src"
+        _write(fe / "module.ts", "export const existing = 42;\n")
+        _write(fe / "App.tsx", 'import { existing, nonExistent } from "./module";\n')
+
+        findings = analyze_frontend_diagnostics(root)
+        fe002 = [f for f in findings if f.rule_id == "FE002"]
+        assert len(fe002) == 1
+        assert "nonExistent" in fe002[0].message
+        assert fe002[0].severity == "high"
+        assert fe002[0].category == "Frontend Diagnostics"
+
+    def test_valid_named_export_no_finding(self, tmp_path: Path) -> None:
+        root = _make_frontend_project(tmp_path)
+        fe = root / "frontend" / "src"
+        _write(fe / "module.ts", "export const alpha = 1;\nexport function beta() {}\n")
+        _write(fe / "App.tsx", 'import { alpha, beta } from "./module";\n')
+
+        findings = analyze_frontend_diagnostics(root)
+        fe002 = [f for f in findings if f.rule_id == "FE002"]
+        assert len(fe002) == 0
+
+    def test_wildcard_reexport_suppresses_fe002(self, tmp_path: Path) -> None:
+        root = _make_frontend_project(tmp_path)
+        fe = root / "frontend" / "src"
+        _write(fe / "module.ts", 'export * from "./other";\n')
+        _write(fe / "App.tsx", 'import { unknownSym } from "./module";\n')
+
+        findings = analyze_frontend_diagnostics(root)
+        fe002 = [f for f in findings if f.rule_id == "FE002"]
+        assert len(fe002) == 0
+
+
+# ---------------------------------------------------------------------------
+# FE003 — Missing Default Export
+# ---------------------------------------------------------------------------
+
+
+class TestFE003MissingDefaultExport:
+    def test_detects_missing_default_export(self, tmp_path: Path) -> None:
+        root = _make_frontend_project(tmp_path)
+        fe = root / "frontend" / "src"
+        _write(fe / "widget.tsx", "export const Widget = () => null;\n")
+        _write(fe / "App.tsx", 'import Widget from "./widget";\n')
+
+        findings = analyze_frontend_diagnostics(root)
+        fe003 = [f for f in findings if f.rule_id == "FE003"]
+        assert len(fe003) == 1
+        assert "does not define a default export" in fe003[0].message
+        assert fe003[0].severity == "high"
+
+    def test_valid_default_export_no_finding(self, tmp_path: Path) -> None:
+        root = _make_frontend_project(tmp_path)
+        fe = root / "frontend" / "src"
+        _write(fe / "widget.tsx", "export default function Widget() { return null; }\n")
+        _write(fe / "App.tsx", 'import Widget from "./widget";\n')
+
+        findings = analyze_frontend_diagnostics(root)
+        fe003 = [f for f in findings if f.rule_id == "FE003"]
+        assert len(fe003) == 0
+
+
+# ---------------------------------------------------------------------------
+# FE004 — Un-interpolated Path Parameter Placeholder
+# ---------------------------------------------------------------------------
+
+
+class TestFE004UninterpolatedParamPlaceholder:
+    def test_detects_literal_param_in_quotes(self, tmp_path: Path) -> None:
+        root = _make_frontend_project(tmp_path)
+        fe = root / "frontend" / "src"
+        _write(fe / "api.ts", 'export const getProfile = () => fetch("/api/users/{userId}");\n')
+
+        findings = analyze_frontend_diagnostics(root)
+        fe004 = [f for f in findings if f.rule_id == "FE004"]
+        assert len(fe004) == 1
+        assert "{userId}" in fe004[0].message
+        assert fe004[0].severity == "medium"
+
+    def test_valid_template_literal_no_finding(self, tmp_path: Path) -> None:
+        root = _make_frontend_project(tmp_path)
+        fe = root / "frontend" / "src"
+        _write(fe / "api.ts", 'export const getProfile = (id: string) => fetch(`/api/users/${id}`);\n')
+
+        findings = analyze_frontend_diagnostics(root)
+        fe004 = [f for f in findings if f.rule_id == "FE004"]
+        assert len(fe004) == 0
+
+    def test_safety_allowlist_remains_unmodified(self) -> None:
+        assert SAFE_AUTOFIX_RULES == frozenset({"API002", "API003", "API004"})

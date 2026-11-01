@@ -11,6 +11,7 @@ from .models import (
     GraphNode,
     SchemaModel,
 )
+from .root_cause_models import RootCauseCandidate
 
 
 def _normalise(path: str) -> str:
@@ -43,6 +44,7 @@ def build_dependency_graph(
     be_models: dict[str, SchemaModel],
     findings: list[Finding],
     root_path: str | Path | None = None,
+    root_causes: list[RootCauseCandidate] | None = None,
 ) -> DependencyGraph:
     """Build a stable, verified dependency graph linking calls, routes, schemas, and findings."""
     root = Path(root_path).resolve() if root_path else None
@@ -253,6 +255,62 @@ def build_dependency_graph(
                 label="response model",
             ))
 
+    # 7b. Schema to Component File edges (explicit evidence-backed declarations)
+    x_schema_file = 360.0
+    for name, model in fe_models.items():
+        s_id = fe_schema_node_map.get(name)
+        if not s_id:
+            continue
+        rel_file = _to_rel_path(model.file, root)
+        file_node_id = f"component_file:{rel_file}"
+        if file_node_id not in node_id_set:
+            add_node(GraphNode(
+                id=file_node_id,
+                type="component_file",
+                label=Path(rel_file).name or rel_file,
+                sublabel=rel_file,
+                file=rel_file,
+                role="shared",
+                metadata={"path": rel_file},
+                position={"x": x_schema_file, "y": -70.0},
+            ))
+            x_schema_file += 280.0
+        add_edge(GraphEdge(
+            id=f"edge:schema_file:{s_id}->{file_node_id}",
+            source=s_id,
+            target=file_node_id,
+            type="declared_in_file",
+            label="declared in",
+            is_mismatch=False,
+        ))
+
+    for name, model in be_models.items():
+        s_id = be_schema_node_map.get(name)
+        if not s_id:
+            continue
+        rel_file = _to_rel_path(model.file, root)
+        file_node_id = f"component_file:{rel_file}"
+        if file_node_id not in node_id_set:
+            add_node(GraphNode(
+                id=file_node_id,
+                type="component_file",
+                label=Path(rel_file).name or rel_file,
+                sublabel=rel_file,
+                file=rel_file,
+                role="shared",
+                metadata={"path": rel_file},
+                position={"x": x_schema_file, "y": -70.0},
+            ))
+            x_schema_file += 280.0
+        add_edge(GraphEdge(
+            id=f"edge:schema_file:{s_id}->{file_node_id}",
+            source=s_id,
+            target=file_node_id,
+            type="declared_in_file",
+            label="declared in",
+            is_mismatch=False,
+        ))
+
     # 8. Call to Route edges (verified relationships only)
     route_norm_map: dict[tuple[str, str], list[ApiRoute]] = {}
     for route in routes:
@@ -452,5 +510,129 @@ def build_dependency_graph(
                     finding.node_ids.append(matched_node_id)
                 if edge_id not in finding.edge_ids:
                     finding.edge_ids.append(edge_id)
+
+    # 10. Root Cause Nodes & Multi-Hop Edges
+    if root_causes:
+        x_rc = 80.0
+        y_rc = -180.0
+        x_file = 80.0
+        y_file = -70.0
+
+        finding_map = {f.id: f for f in findings}
+
+        for rc_idx, rc in enumerate(root_causes):
+            rc_node_id = f"root_cause:{rc.id}"
+            rc.node_ids = [rc_node_id]
+            rc.edge_ids = []
+
+            first_comp = _to_rel_path(rc.affected_components[0], root) if rc.affected_components else None
+
+            add_node(GraphNode(
+                id=rc_node_id,
+                type="root_cause",
+                label=rc.title,
+                sublabel=f"{rc.state} • {int(rc.confidence * 100)}% conf • {len(rc.finding_ids)} issues",
+                file=first_comp,
+                role="shared",
+                severity=rc.severity,
+                metadata={
+                    "root_cause_id": rc.id,
+                    "category": rc.category,
+                    "state": rc.state,
+                    "confidence": rc.confidence,
+                    "description": rc.description,
+                    "recommended_action": rc.recommended_action,
+                    "finding_ids": rc.finding_ids,
+                    "affected_components": [_to_rel_path(c, root) for c in rc.affected_components],
+                    "impact_summary": rc.impact_summary,
+                    "shared_entity": rc.shared_entity,
+                    "suggested_order": rc.suggested_order,
+                },
+                position={"x": x_rc, "y": y_rc},
+            ))
+            x_rc += 360.0
+            if (rc_idx + 1) % 3 == 0:
+                x_rc = 80.0
+                y_rc -= 140.0
+
+            # 10a. Edges from Root Cause to Findings
+            for fid in rc.finding_ids:
+                f_node_id = f"finding:{fid}"
+                if f_node_id in node_id_set:
+                    edge_id = f"edge:causes:{rc_node_id}->{f_node_id}"
+                    add_edge(GraphEdge(
+                        id=edge_id,
+                        source=rc_node_id,
+                        target=f_node_id,
+                        type="causes_finding",
+                        label="causes",
+                        is_mismatch=True,
+                    ))
+                    if f_node_id not in rc.node_ids:
+                        rc.node_ids.append(f_node_id)
+                    if edge_id not in rc.edge_ids:
+                        rc.edge_ids.append(edge_id)
+
+                    f_obj = finding_map.get(fid)
+                    if f_obj:
+                        for nid in f_obj.node_ids:
+                            if nid not in rc.node_ids:
+                                rc.node_ids.append(nid)
+                        for eid in f_obj.edge_ids:
+                            if eid not in rc.edge_ids:
+                                rc.edge_ids.append(eid)
+
+            # 10b. Multi-hop provenance chain: Call/Route -> Schema -> Component File
+            for nid in list(rc.node_ids):
+                for e in edges:
+                    if e.source == nid:
+                        if e.type in ("uses_request_schema", "uses_response_schema"):
+                            if e.target not in rc.node_ids:
+                                rc.node_ids.append(e.target)
+                            if e.id not in rc.edge_ids:
+                                rc.edge_ids.append(e.id)
+                            # Trace downstream schema declaration file
+                            for e_sub in edges:
+                                if e_sub.source == e.target and e_sub.type == "declared_in_file":
+                                    if e_sub.target not in rc.node_ids:
+                                        rc.node_ids.append(e_sub.target)
+                                    if e_sub.id not in rc.edge_ids:
+                                        rc.edge_ids.append(e_sub.id)
+                        elif e.type == "declared_in_file":
+                            if e.target not in rc.node_ids:
+                                rc.node_ids.append(e.target)
+                            if e.id not in rc.edge_ids:
+                                rc.edge_ids.append(e.id)
+
+            # 10c. Affected Component File Nodes and Edges
+            for comp in rc.affected_components:
+                comp_rel = _to_rel_path(comp, root)
+                file_node_id = f"component_file:{comp_rel}"
+                if file_node_id not in node_id_set:
+                    add_node(GraphNode(
+                        id=file_node_id,
+                        type="component_file",
+                        label=Path(comp_rel).name or comp_rel,
+                        sublabel=comp_rel,
+                        file=comp_rel,
+                        role="shared",
+                        metadata={"path": comp_rel},
+                        position={"x": x_file, "y": y_file},
+                    ))
+                    x_file += 280.0
+
+                edge_id = f"edge:affects:{rc_node_id}->{file_node_id}"
+                add_edge(GraphEdge(
+                    id=edge_id,
+                    source=rc_node_id,
+                    target=file_node_id,
+                    type="affects_component",
+                    label="affects",
+                    is_mismatch=False,
+                ))
+                if file_node_id not in rc.node_ids:
+                    rc.node_ids.append(file_node_id)
+                if edge_id not in rc.edge_ids:
+                    rc.edge_ids.append(edge_id)
 
     return DependencyGraph(nodes=nodes, edges=edges)
