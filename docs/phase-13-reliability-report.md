@@ -77,12 +77,12 @@ All existing test suites—including 130 Python tests, 38 Vitest frontend tests,
   1. Updated `parse_type_info` to detect string and number literals and classify them as `kind: "literal"` with canonical primitive mapping (`"string"` or `"number"`).
   2. Added parsing for Python `Literal[...]` annotations into union components.
   3. Added bidirectional compatibility rules in `are_types_compatible`: literal-to-literal value matching, and literal-to-primitive canonical matching.
-- **Changed Files**: [backend/scanner/ghostflow/compatibility.py](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/backend/scanner/ghostflow/compatibility.py)
+- **Changed Files**: [backend/scanner/ghostflow/compatibility.py](../backend/scanner/ghostflow/compatibility.py)
 
 ### Defect 2: Query String Parameters in Template URLs Leaking into Path Params
 - **Root Cause**: In `backend/scanner/ghostflow/frontend.py`, `_resolve_url_expression` stripped the query string (`?format=json`) for `path`, but called `TEMPLATE_PARAM_RE.findall` on the full unstripped raw template. When query parameters used variable interpolation (`/records?format=${format}`), `${format}` was added to `raw_path_params` and `path_param_types`, causing potential false-positive parameter mismatch findings (`API003`).
 - **Fix**: Restricted `TEMPLATE_PARAM_RE.findall` to `raw_clean.split("?")[0]` and `resolved_clean.split("?")[0]`.
-- **Changed Files**: [backend/scanner/ghostflow/frontend.py](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/backend/scanner/ghostflow/frontend.py)
+- **Changed Files**: [backend/scanner/ghostflow/frontend.py](../backend/scanner/ghostflow/frontend.py)
 
 ### Defect 3: Syntax Error and Malformed File Crash Resilience
 - **Validation**: Verified that AST parsers gracefully catch `SyntaxError`, `UnicodeDecodeError`, and `OSError` without aborting the scan. Added automated regression test `test_syntax_error_and_malformed_file_resilience` confirming scan continuation.

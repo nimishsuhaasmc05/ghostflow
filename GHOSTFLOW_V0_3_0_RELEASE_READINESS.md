@@ -64,7 +64,7 @@ The `.gitignore` configuration was verified to exclude all sensitive, transient,
 
 ## 5. Documentation Verification (`README.md`)
 
-The project [`README.md`](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/README.md) has been updated to reflect GhostFlow v0.3.0 and verified for clarity and completeness:
+The project [`README.md`](README.md) has been updated to reflect GhostFlow v0.3.0 and verified for clarity and completeness:
 1. **Architecture & Scope:** Updated architecture diagram highlighting 41 diagnostic rules across 8 categories (including new Database Schema Diagnostics `DB001`–`DB007`).
 2. **Installation Instructions:** Cross-platform steps for Windows (PowerShell & `cmd.exe`), macOS, and Linux, including virtual environment creation and pip dependency installation.
 3. **Configuration & Security:** Clear explanation of `GHOSTFLOW_ALLOWED_ROOTS`, `VITE_GHOSTFLOW_API`, and persistent history paths.
@@ -125,7 +125,7 @@ SAFE_AUTOFIX_RULES: frozenset[str] = frozenset({"API002", "API003", "API004"})
 
 ## 9. Release Changelog (`CHANGELOG.md`)
 
-A formal [`CHANGELOG.md`](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/CHANGELOG.md) was created in standard Keep-a-Changelog format detailing all v0.3.0 capabilities:
+A formal [`CHANGELOG.md`](CHANGELOG.md) was created in standard Keep-a-Changelog format detailing all v0.3.0 capabilities:
 - Multi-Root Monorepo Discovery Engine (`apps/*`, `services/*`, `packages/*`).
 - TypeScript Path Alias Resolution (`compilerOptions.paths` and `extends`).
 - Database Schema Intelligence (`DB001`–`DB007` for SQLAlchemy and Alembic).

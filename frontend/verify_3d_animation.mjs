@@ -1,7 +1,7 @@
 import { chromium } from 'playwright';
 import * as path from 'path';
 
-const ARTIFACT_DIR = 'C:/Users/nimis/.gemini/antigravity-ide/brain/b832dc80-3048-49b9-ae90-0037c506f143';
+const ARTIFACT_DIR = process.env.ARTIFACT_DIR || './artifacts';
 
 async function verify() {
   console.log('--- Verifying 3D Security Animation ---');

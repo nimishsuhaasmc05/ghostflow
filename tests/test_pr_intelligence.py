@@ -545,3 +545,34 @@ def test_pr_cli_enforce_returns_exit_code_1_on_defect(broken_api_contract_repo: 
         "--no-post-comment",
     ])
     assert exit_code == 1
+
+
+# ============================================================================
+# TEST SUITE 10: Security & Injection Resistance (SEC-002)
+# ============================================================================
+
+def test_pr_intelligence_prevents_shell_injection(unaffected_clean_repo: Path, tmp_path: Path):
+    """Test that shell metacharacters in ref names cannot trigger command injection."""
+    marker_file = tmp_path / "pwned.txt"
+    malicious_ref = f"main; touch {marker_file}; $(touch {marker_file})"
+
+    result = analyze_pull_request(
+        project_path=str(unaffected_clean_repo),
+        base_ref=malicious_ref,
+        head_ref="HEAD",
+    )
+    assert not marker_file.exists(), "Shell injection occurred: marker file was created!"
+
+
+def test_pr_cli_prevents_shell_injection(unaffected_clean_repo: Path, tmp_path: Path):
+    """Test that PR CLI handles shell metacharacters in arguments without command injection."""
+    marker_file = tmp_path / "pwned_cli.txt"
+    malicious_ref = f"main; touch {marker_file}; $(touch {marker_file})"
+
+    pr_cli_main([
+        str(unaffected_clean_repo),
+        "--base", malicious_ref,
+        "--mode", "report",
+        "--no-post-comment",
+    ])
+    assert not marker_file.exists(), "Shell injection occurred via PR CLI!"

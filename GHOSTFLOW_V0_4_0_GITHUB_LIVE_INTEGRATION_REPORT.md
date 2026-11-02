@@ -133,7 +133,7 @@ All quality gate modes were evaluated both locally and against the real GitHub r
       return "\n".join(diff)
   ```
 - **Regression Prevention:**
-  Added automated regression test `test_python_311_fstring_compatibility_no_backslashes_in_expressions` to [`tests/test_repair.py`](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/tests/test_repair.py) which parses every `.py` file across the scanner package with `ast.parse()` to guarantee full backwards compatibility with Python 3.8–3.11.
+  Added automated regression test `test_python_311_fstring_compatibility_no_backslashes_in_expressions` to [`tests/test_repair.py`](tests/test_repair.py) which parses every `.py` file across the scanner package with `ast.parse()` to guarantee full backwards compatibility with Python 3.8–3.11.
 
 ---
 

@@ -231,7 +231,7 @@ cd ..
 
 ## Configuration & Environment Variables
 
-GhostFlow comes with a reference configuration template: [`.env.example`](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/.env.example). You can copy it to `.env` if custom overrides are needed:
+GhostFlow comes with a reference configuration template: [`.env.example`](.env.example). You can copy it to `.env` if custom overrides are needed:
 
 ```bash
 cp .env.example .env

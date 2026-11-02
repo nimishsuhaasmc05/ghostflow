@@ -61,21 +61,24 @@ runs:
   using: 'composite'
   steps:
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@0a5c61591373683505ea898e09424558ab9bea9 # v5.0.0
       with:
         python-version: '3.11'
 
     - name: Install GhostFlow Scanner
       shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
       run: |
         python -m pip install --upgrade pip
-        python -m pip install -r ${{ github.action_path }}/requirements.txt
-        python -m pip install -e ${{ github.action_path }}/backend/scanner
+        python -m pip install -r "$ACTION_PATH/requirements.txt"
+        python -m pip install -e "$ACTION_PATH/backend/scanner"
 
     - name: Run GhostFlow PR Intelligence
       id: run-ghostflow
       shell: bash
       env:
+        ACTION_PATH: ${{ github.action_path }}
         PYTHONPATH: ${{ github.action_path }}/backend/scanner
         PYTHONIOENCODING: utf-8
         GITHUB_TOKEN: ${{ inputs.github-token }}
@@ -83,24 +86,27 @@ runs:
         GITHUB_REF: ${{ github.ref }}
         GITHUB_BASE_REF: ${{ inputs.base-ref }}
         GITHUB_HEAD_REF: ${{ inputs.head-ref }}
+        GHOSTFLOW_PROJECT_PATH: ${{ inputs.project-path }}
         GHOSTFLOW_MODE: ${{ inputs.mode }}
         GHOSTFLOW_FAIL_ON: ${{ inputs.fail-on }}
+        GHOSTFLOW_ONLY_NEW: ${{ inputs.only-new }}
+        GHOSTFLOW_POST_COMMENT: ${{ inputs.post-comment }}
         GHOSTFLOW_OPENAPI_PATH: ${{ inputs.openapi-path }}
       run: |
         EXTRA_ARGS=()
-        if [ "${{ inputs.only-new }}" = "false" ]; then
+        if [ "$GHOSTFLOW_ONLY_NEW" = "false" ]; then
           EXTRA_ARGS+=(--include-existing)
         fi
-        if [ "${{ inputs.post-comment }}" = "false" ]; then
+        if [ "$GHOSTFLOW_POST_COMMENT" = "false" ]; then
           EXTRA_ARGS+=(--no-post-comment)
         fi
-        if [ -n "${{ inputs.openapi-path }}" ]; then
-          EXTRA_ARGS+=(--openapi "${{ inputs.openapi-path }}")
+        if [ -n "$GHOSTFLOW_OPENAPI_PATH" ]; then
+          EXTRA_ARGS+=(--openapi "$GHOSTFLOW_OPENAPI_PATH")
         fi
 
-        python -m ghostflow.pr_cli "${{ inputs.project-path }}" \
-          --base "${{ inputs.base-ref }}" \
-          --head "${{ inputs.head-ref }}" \
-          --mode "${{ inputs.mode }}" \
-          --fail-on "${{ inputs.fail-on }}" \
+        python -m ghostflow.pr_cli "$GHOSTFLOW_PROJECT_PATH" \
+          --base "$GITHUB_BASE_REF" \
+          --head "$GITHUB_HEAD_REF" \
+          --mode "$GHOSTFLOW_MODE" \
+          --fail-on "$GHOSTFLOW_FAIL_ON" \
           "${EXTRA_ARGS[@]}"

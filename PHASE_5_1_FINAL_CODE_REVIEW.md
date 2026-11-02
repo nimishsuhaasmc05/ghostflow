@@ -24,23 +24,23 @@ The audit verified:
 ### Core Implementation
 | File Path | Role | Lines | Status |
 | :--- | :--- | :---: | :---: |
-| [`backend/scanner/ghostflow/monorepo.py`](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/backend/scanner/ghostflow/monorepo.py) | Monorepo & multi-root project discovery engine | 408 | Verified |
-| [`backend/scanner/ghostflow/tsconfig_resolver.py`](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/backend/scanner/ghostflow/tsconfig_resolver.py) | JSONC parser & tsconfig path alias resolver | 278 | Corrected & Verified |
-| [`backend/scanner/ghostflow/frontend_diagnostics.py`](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/backend/scanner/ghostflow/frontend_diagnostics.py) | Frontend static diagnostics & alias export checks | 794 | Verified |
-| [`backend/scanner/ghostflow/analyzer.py`](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/backend/scanner/ghostflow/analyzer.py) | Scanner project orchestration & call/route dedup | 959 | Corrected & Verified |
-| [`backend/scanner/ghostflow/root_cause.py`](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/backend/scanner/ghostflow/root_cause.py) | Root-cause intelligence & symptom metadata assignment | 690 | Corrected & Verified |
-| [`backend/scanner/ghostflow/models.py`](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/backend/scanner/ghostflow/models.py) | Data contracts (`Finding`, `ScanReport`) | 280 | Verified |
-| [`frontend/src/types.ts`](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/frontend/src/types.ts) | TypeScript definitions matching backend contracts | 368 | Verified |
-| [`frontend/src/App.tsx`](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/frontend/src/App.tsx) | Workspace UI, symptom toggle & detail inspector | 2,335 | Verified |
-| [`frontend/src/index.css`](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/frontend/src/index.css) | Symptom tags, toggle button, and info banner CSS | 7,548 | Verified |
+| [`backend/scanner/ghostflow/monorepo.py`](backend/scanner/ghostflow/monorepo.py) | Monorepo & multi-root project discovery engine | 408 | Verified |
+| [`backend/scanner/ghostflow/tsconfig_resolver.py`](backend/scanner/ghostflow/tsconfig_resolver.py) | JSONC parser & tsconfig path alias resolver | 278 | Corrected & Verified |
+| [`backend/scanner/ghostflow/frontend_diagnostics.py`](backend/scanner/ghostflow/frontend_diagnostics.py) | Frontend static diagnostics & alias export checks | 794 | Verified |
+| [`backend/scanner/ghostflow/analyzer.py`](backend/scanner/ghostflow/analyzer.py) | Scanner project orchestration & call/route dedup | 959 | Corrected & Verified |
+| [`backend/scanner/ghostflow/root_cause.py`](backend/scanner/ghostflow/root_cause.py) | Root-cause intelligence & symptom metadata assignment | 690 | Corrected & Verified |
+| [`backend/scanner/ghostflow/models.py`](backend/scanner/ghostflow/models.py) | Data contracts (`Finding`, `ScanReport`) | 280 | Verified |
+| [`frontend/src/types.ts`](frontend/src/types.ts) | TypeScript definitions matching backend contracts | 368 | Verified |
+| [`frontend/src/App.tsx`](frontend/src/App.tsx) | Workspace UI, symptom toggle & detail inspector | 2,335 | Verified |
+| [`frontend/src/index.css`](frontend/src/index.css) | Symptom tags, toggle button, and info banner CSS | 7,548 | Verified |
 
 ### Test Suites & Fixtures
 | File Path | Role | Test Count | Status |
 | :--- | :--- | :---: | :---: |
-| [`tests/test_monorepo_discovery.py`](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/tests/test_monorepo_discovery.py) | Monorepo multi-root discovery & dedup tests | 5 | All Passed |
-| [`tests/test_tsconfig_aliases.py`](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/tests/test_tsconfig_aliases.py) | Wildcard alias, inheritance, traversal tests | 6 | All Passed |
-| [`tests/test_symptom_grouping.py`](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/tests/test_symptom_grouping.py) | Symptom grouping, auth & isolation tests | 5 | All Passed |
-| [`fixtures/monorepo-multi-root-fixture/`](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/fixtures/monorepo-multi-root-fixture/) | Multi-service test repository (2 FE, 2 BE, 1 shared) | - | Verified |
+| [`tests/test_monorepo_discovery.py`](tests/test_monorepo_discovery.py) | Monorepo multi-root discovery & dedup tests | 5 | All Passed |
+| [`tests/test_tsconfig_aliases.py`](tests/test_tsconfig_aliases.py) | Wildcard alias, inheritance, traversal tests | 6 | All Passed |
+| [`tests/test_symptom_grouping.py`](tests/test_symptom_grouping.py) | Symptom grouping, auth & isolation tests | 5 | All Passed |
+| [`fixtures/monorepo-multi-root-fixture/`](fixtures/monorepo-multi-root-fixture/) | Multi-service test repository (2 FE, 2 BE, 1 shared) | - | Verified |
 
 ---
 
@@ -120,7 +120,7 @@ git diff --check
 ## 5. Security & Safety Invariants Audit
 
 1. **`SAFE_AUTOFIX_RULES`**:
-   - Location: [`backend/scanner/ghostflow/repair.py#L24`](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/backend/scanner/ghostflow/repair.py#L24)
+   - Location: [`backend/scanner/ghostflow/repair.py#L24`](backend/scanner/ghostflow/repair.py#L24)
    - Value: `frozenset({"API002", "API003", "API004"})`
    - Strict audit: Confirmed untouched. No auto-fixes were enabled for `INT001`, `FE001`, `API001`, or any other rule.
 2. **Local-First & Read-Only Invariants**:

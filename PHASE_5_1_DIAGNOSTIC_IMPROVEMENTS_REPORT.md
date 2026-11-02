@@ -39,14 +39,14 @@ All changes were implemented under strict constraints: `SAFE_AUTOFIX_RULES` rema
 ## 2. Verification of Core Capabilities
 
 ### Task 1: Multi-Root Monorepo Discovery (`P0.1`)
-- **Engine File**: [`backend/scanner/ghostflow/monorepo.py`](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/backend/scanner/ghostflow/monorepo.py)
-- **Fixture Created**: [`fixtures/monorepo-multi-root-fixture/`](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/fixtures/monorepo-multi-root-fixture/)
+- **Engine File**: [`backend/scanner/ghostflow/monorepo.py`](backend/scanner/ghostflow/monorepo.py)
+- **Fixture Created**: [`fixtures/monorepo-multi-root-fixture/`](fixtures/monorepo-multi-root-fixture/)
   - `apps/web-app/`: React + Vite frontend invoking `/api/v1/auth/login` and `/api/v1/orders`
   - `apps/admin-app/`: React frontend with `@/*` tsconfig aliases invoking `/api/v1/admin/stats`
   - `services/auth-service/`: FastAPI service declaring `POST /api/v1/auth/login`
   - `services/order-service/`: FastAPI service declaring `GET /api/v1/orders`
   - `packages/shared-types/`: Shared TypeScript and Pydantic schema models
-- **Analyzer Integration**: [`backend/scanner/ghostflow/analyzer.py`](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/backend/scanner/ghostflow/analyzer.py) extracts calls across all `mono.frontend_roots` and routes across all `mono.backend_roots`.
+- **Analyzer Integration**: [`backend/scanner/ghostflow/analyzer.py`](backend/scanner/ghostflow/analyzer.py) extracts calls across all `mono.frontend_roots` and routes across all `mono.backend_roots`.
 - **Results**:
   - Successfully discovered all 5 roots.
   - Extracted 3 frontend calls and 2 backend routes across separate sub-services.
@@ -54,8 +54,8 @@ All changes were implemented under strict constraints: `SAFE_AUTOFIX_RULES` rema
   - Dual-root and single-root projects (`fixtures/demo-project`) continue to work seamlessly with `is_monorepo=False`.
 
 ### Task 2: TypeScript Path Alias Resolver (`P1.1`)
-- **Resolver File**: [`backend/scanner/ghostflow/tsconfig_resolver.py`](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/backend/scanner/ghostflow/tsconfig_resolver.py)
-- **Diagnostics Integration**: [`backend/scanner/ghostflow/frontend_diagnostics.py`](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/backend/scanner/ghostflow/frontend_diagnostics.py)
+- **Resolver File**: [`backend/scanner/ghostflow/tsconfig_resolver.py`](backend/scanner/ghostflow/tsconfig_resolver.py)
+- **Diagnostics Integration**: [`backend/scanner/ghostflow/frontend_diagnostics.py`](backend/scanner/ghostflow/frontend_diagnostics.py)
 - **Features Verified**:
   - Safe comment-tolerant JSONC parser handles single-line `//`, block `/* */`, and trailing commas.
   - Wildcard alias patterns (`@/*`, `@components/*`, arbitrary `*`) resolve to on-disk target files with `.ts`, `.tsx`, `.d.ts`, `.js`, `.jsx`, `.json` or directory `index.*` files.
@@ -65,7 +65,7 @@ All changes were implemented under strict constraints: `SAFE_AUTOFIX_RULES` rema
   - External npm packages (`react`, `axios`) are classified as `not_an_alias` and never produce false `FE001` findings.
 
 ### Task 3: Root-Cause Symptom Grouping & Suppression (`P0.2`)
-- **Engine File**: [`backend/scanner/ghostflow/root_cause.py`](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/backend/scanner/ghostflow/root_cause.py)
+- **Engine File**: [`backend/scanner/ghostflow/root_cause.py`](backend/scanner/ghostflow/root_cause.py)
 - **Model Metadata**: Added `is_symptom: bool = False`, `parent_root_cause_id: str | None = None`, `suppression_reason: str | None = None` to `Finding` in both backend and frontend TypeScript models.
 - **Rules Verified**:
   - **Shared Missing Module (`rc_mod_...`)**: Secondary import errors tagged as symptoms; primary finding and root cause candidate remain visible.
@@ -74,7 +74,7 @@ All changes were implemented under strict constraints: `SAFE_AUTOFIX_RULES` rema
   - **Evidence Integrity**: All original findings retain their evidence, file locations, lines, confidence, and severity without data loss.
 
 ### Task 4: UI/UX Root-Cause & Symptom Capabilities
-- **Frontend File**: [`frontend/src/App.tsx`](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/frontend/src/App.tsx) & [`frontend/src/index.css`](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/frontend/src/index.css)
+- **Frontend File**: [`frontend/src/App.tsx`](frontend/src/App.tsx) & [`frontend/src/index.css`](frontend/src/index.css)
 - **Features Implemented**:
   - **Symptom Pill**: Finding cards display `↳ Symptom` pill with hover tooltip explaining the suppression reason.
   - **Interactive Toggle**: Unified toolbar includes `<GitFork /> Hide/Show N Symptoms` button allowing developers to collapse secondary symptoms or inspect all findings.
@@ -86,7 +86,7 @@ All changes were implemented under strict constraints: `SAFE_AUTOFIX_RULES` rema
 ## 3. Security and Safety Invariants Verification
 
 1. **`SAFE_AUTOFIX_RULES`**:
-   - Location: [`backend/scanner/ghostflow/repair.py#L24`](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/backend/scanner/ghostflow/repair.py#L24)
+   - Location: [`backend/scanner/ghostflow/repair.py#L24`](backend/scanner/ghostflow/repair.py#L24)
    - Value: `frozenset({"API002", "API003", "API004"})`
    - Verified strictly unchanged by automated test `test_safe_autofix_rules_immutability`.
 2. **Local-First & Read-Only Invariants**:

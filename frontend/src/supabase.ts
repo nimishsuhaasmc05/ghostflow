@@ -1,7 +1,7 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
 // Default Supabase project URL derived from configured Supabase database host
-const DEFAULT_SUPABASE_URL = 'https://fhhundcyytqsijydtcwd.supabase.co';
+const DEFAULT_SUPABASE_URL = '';
 
 export const SUPABASE_URL: string =
   (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || DEFAULT_SUPABASE_URL;

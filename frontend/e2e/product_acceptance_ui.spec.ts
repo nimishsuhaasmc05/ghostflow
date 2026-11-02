@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import * as path from 'path';
 
-const SCREENSHOT_DIR = 'C:/Users/nimis/.gemini/antigravity/brain/6c42f74c-3547-4f3e-88af-bc757ed4b453/screenshots';
+const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR || './screenshots';
 
 const mockScanReport = {
   project_path: './fixtures/polyglot_ecom_monorepo',

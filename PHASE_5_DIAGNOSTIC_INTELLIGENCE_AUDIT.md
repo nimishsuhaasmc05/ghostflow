@@ -159,7 +159,7 @@ We executed `scan_project` across all 13 standard and unfamiliar project fixture
 ### 2.2 Uncovered Limitations & False Negative Risks
 
 #### Limitation 1: Monorepo Root Directory Selection
-- **Problem**: In [analyzer.py:753-792](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/backend/scanner/ghostflow/analyzer.py#L753-L792), `scan_project` picks the *first* matching directory from `candidates_fe` and `candidates_be`.
+- **Problem**: In [analyzer.py:753-792](backend/scanner/ghostflow/analyzer.py#L753-L792), `scan_project` picks the *first* matching directory from `candidates_fe` and `candidates_be`.
 - **Reproducible Failure**: In monorepos with multiple frontend apps (e.g. `apps/web` and `apps/admin`) or multiple services (`services/auth` and `services/billing`), GhostFlow picks only the first match and ignores all other packages.
 - **Impact**: In multi-service monorepos, 50% or more of the codebase is completely omitted from scanning.
 
@@ -176,7 +176,7 @@ We executed `scan_project` across all 13 standard and unfamiliar project fixture
 
 ## Part 3 – Root-Cause Intelligence Assessment
 
-GhostFlow synthesizes findings into `RootCauseCandidate` records using [root_cause.py](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/backend/scanner/ghostflow/root_cause.py).
+GhostFlow synthesizes findings into `RootCauseCandidate` records using [root_cause.py](backend/scanner/ghostflow/root_cause.py).
 
 ### 3.1 Current Synthesis Capabilities
 

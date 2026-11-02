@@ -1,8 +1,8 @@
 # GhostFlow — Technical Architecture Audit, Portfolio Evaluation, and Interview Preparation Guide
 
-**Date**: 2026-10-28  
-**Repository**: `ghostflow` (v0.1.0-preview)  
-**Target Audience**: Engineering hiring managers, technical interviewers, open-source contributors, and product evaluators  
+**Date**: 2026-10-28
+**Repository**: `ghostflow` (v0.1.0-preview)
+**Target Audience**: Engineering hiring managers, technical interviewers, open-source contributors, and product evaluators
 
 ---
 
@@ -403,14 +403,14 @@ This section is organized as a primer for technical interviews, explaining every
 
 ### 11.7 Testing, Metrics, Precision & Recall
 - **Q: What is the difference between Precision and Recall in static analysis?**
-  - *Answer*: 
+  - *Answer*:
     - **Precision** is `TP / (TP + FP)`. High precision means when GhostFlow reports a bug, it is an actual bug (low false-positive rate).
     - **Recall** is `TP / (TP + FN)`. High recall means GhostFlow catches all contract bugs without missing them (low false-negative rate).
     - In developer tools, false positives destroy user trust faster than false negatives. GhostFlow is designed with high precision: when a call contains dynamic expressions that cannot be resolved statically, it marks the call as `dynamic` rather than generating a speculative false-positive warning.
 
 ### 11.8 Architecture Trade-offs & Future Improvements
 - **Q: What are the main trade-offs in GhostFlow's architecture?**
-  - *Answer*: 
+  - *Answer*:
     1. **Pure Python Frontend Parser vs Full TypeScript Compiler**: GhostFlow uses pure Python regex/token parsing for TypeScript rather than launching a Node/Babel compiler. *Trade-off*: Zero Node.js dependency in the backend scanner and instant execution, but complex dynamic type expressions (conditional types, mapped types) cannot be fully evaluated.
     2. **Local Loopback vs Cloud SaaS**: GhostFlow runs locally on `127.0.0.1`. *Trade-off*: Absolute source code privacy, zero cloud costs, and direct file editing, but lacks team-wide cloud dashboards or multi-user collaboration.
 
@@ -423,7 +423,7 @@ This section is organized as a primer for technical interviews, explaining every
    - Showcase the 7-step repair lifecycle using `scripts/demo_walkthrough.py` and the interactive dashboard.
    - Highlight the interactive React Flow graph, diff preview, and 1-click rollback.
 2. **Conduct 3 Developer User Tests**:
-   - Have 3 full-stack engineers install GhostFlow using the [README.md](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/README.md) instructions on their own machines.
+   - Have 3 full-stack engineers install GhostFlow using the [README.md](../README.md) instructions on their own machines.
    - Observe onboarding friction, time to first scan, and clarity of findings.
 
 ### Tier 2: Extensibility & CI/CD Integration (Short-Term)

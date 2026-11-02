@@ -25,7 +25,7 @@ client = TestClient(app)
 @pytest.fixture
 def temp_project(tmp_path: Path):
     """Create a temporary working copy of the demo project to test patch application and rollback safely."""
-    demo_src = Path("fixtures/demo-project").resolve()
+    demo_src = (Path(__file__).resolve().parent.parent / "fixtures" / "demo-project").resolve()
     dest = tmp_path / "project"
     shutil.copytree(demo_src, dest)
     return dest
@@ -285,6 +285,7 @@ def test_compare_scan_findings():
 def test_api_repair_endpoints(temp_project: Path):
     """Test FastAPI repair endpoints: explain, propose, apply, rollback."""
     os.environ["GHOSTFLOW_ALLOWED_ROOTS"] = str(temp_project.parent.resolve())
+    os.environ["GHOSTFLOW_HISTORY_DIR"] = str((temp_project.parent / "history").resolve())
     proj_path = str(temp_project)
 
     # 1. Scan to get findings

@@ -198,7 +198,7 @@ CREATE TRIGGER on_auth_user_created
 ## 9. Invariants & Execution Restrictions Check
 
 1. **`SAFE_AUTOFIX_RULES`**: Verified unaltered: `frozenset({"API002", "API003", "API004"})`.
-2. **Dual-Mode SQLite Offline Functionality**: Verified intact via [`history.py`](file:///c:/Users/nimis/Downloads/ghostflow-mvp-v2/ghostflow/backend/scanner/ghostflow/history.py) and fallback tests.
+2. **Dual-Mode SQLite Offline Functionality**: Verified intact via [`history.py`](backend/scanner/ghostflow/history.py) and fallback tests.
 3. **No Destructive Operations**: Live database was migrated forward only; existing schema was preserved.
 4. **No Premature Phase 3 Implementation**: No new cloud endpoints or JWT middleware added yet.
 5. **No Commits / Pushes**: All changes remain unstaged/untracked in the local workspace.
