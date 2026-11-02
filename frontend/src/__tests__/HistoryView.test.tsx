@@ -472,4 +472,3 @@ describe('HistoryView Component', () => {
     });
   });
 });
-

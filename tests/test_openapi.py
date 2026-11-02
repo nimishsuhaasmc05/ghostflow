@@ -384,4 +384,3 @@ def test_scan_project_rejects_openapi_path_traversal(tmp_path: Path):
             os.environ["GHOSTFLOW_ALLOWED_ROOTS"] = orig_env
         else:
             os.environ.pop("GHOSTFLOW_ALLOWED_ROOTS", None)
-

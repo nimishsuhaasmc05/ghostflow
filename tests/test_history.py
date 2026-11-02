@@ -390,4 +390,3 @@ def test_compare_historical_scans_missing_or_invalid_id(tmp_path: Path):
     # Missing ID
     with pytest.raises(KeyError, match="not found"):
         compare_historical_scans(sum1.scan_id, "scan_nonexistent_9999", db_path=db_file)
-

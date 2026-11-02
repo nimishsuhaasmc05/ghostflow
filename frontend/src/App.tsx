@@ -6,13 +6,17 @@ import {
   ArrowUpRight,
   BookOpen,
   CheckCircle2,
+  Cloud,
   Code2,
   FileCode2,
+  FolderGit2,
   FolderPlus,
   FolderSearch,
   GitBranch,
+  GitFork,
   History,
   Info,
+  Layers,
   Network,
   RefreshCw,
   RotateCcw,
@@ -45,6 +49,13 @@ import {
 import { GraphView } from './GraphView';
 import { HistoryView } from './HistoryView';
 import { ProjectConnect } from './ProjectConnect';
+import { CloudWorkspace } from './cloud/CloudWorkspace';
+import { UserMenu } from './components/auth/UserMenu';
+import { ChangeImpactView } from './components/ChangeImpactView';
+import { VerificationView } from './components/VerificationView';
+import { ThemeSelector } from './components/ThemeSelector';
+import { ReleaseScorecard } from './components/ReleaseScorecard';
+import { ShareableReportModal } from './components/ShareableReportModal';
 import {
   CATEGORIES,
   CATEGORY_ORDER,
@@ -71,7 +82,7 @@ const DEMO_PATH = './fixtures/demo-project';
 const UNFAMILIAR_PATH = './fixtures/unfamiliar-project-test';
 
 type FilterType = 'all' | 'high' | 'medium' | 'schema';
-type ViewMode = 'split' | 'graph' | 'list' | 'history';
+type ViewMode = 'split' | 'graph' | 'list' | 'history' | 'cloud' | 'impact' | 'verify';
 type PanelTab = 'details' | 'repair';
 
 export function DiffViewer({ diff, file }: { diff: string; file: string }) {
@@ -98,6 +109,74 @@ export function DiffViewer({ diff, file }: { diff: string; file: string }) {
       </div>
     </div>
   );
+}
+
+function getPlainEnglishExplanation(ruleId: string, title: string) {
+  switch (ruleId) {
+    case 'API001':
+      return {
+        what: 'The frontend app is making an HTTP request to an endpoint address that does not exist in the backend router.',
+        why: 'Usually occurs when an API path was renamed, removed, or has a typo (e.g., /api/user instead of /api/users).',
+        impact: 'When users perform this action, their browser receives an HTTP 404 (Not Found) error and the UI will fail or hang.',
+        fix: 'Update the frontend request URL to match the backend router path, or declare the missing route in FastAPI.',
+      };
+    case 'API002':
+      return {
+        what: 'The frontend is sending an HTTP method (e.g. GET/POST) that the backend route does not accept.',
+        why: 'Common when refactoring a mutation route to POST while the frontend caller still dispatches a GET or PUT request.',
+        impact: 'The backend immediately rejects the request with HTTP 405 (Method Not Allowed).',
+        fix: 'Align the HTTP method in the frontend call with the @app decorator on the backend route.',
+      };
+    case 'API003':
+      return {
+        what: 'The backend endpoint expects a required query or path parameter that the frontend call does not provide.',
+        why: 'A parameter was added to the backend route or omitted in the client query string / URL template.',
+        impact: 'FastAPI validation fails and responds with HTTP 422 (Unprocessable Entity).',
+        fix: 'Provide the required parameter in the frontend API call or give it a sensible default value in FastAPI.',
+      };
+    case 'API004':
+      return {
+        what: 'The frontend payload JSON structure has missing or mismatched fields compared to the backend Pydantic model.',
+        why: 'Field names differ between TypeScript types and Python models (e.g., camelCase vs snake_case or renamed keys).',
+        impact: 'Requests fail schema validation with HTTP 422, or essential fields arrive as null/undefined.',
+        fix: 'Align the TypeScript request body interface with the Pydantic request schema.',
+      };
+    case 'DB001':
+      return {
+        what: 'A database model exists in Python code, but the table does not exist in any database migration.',
+        why: 'A developer declared a new SQLAlchemy model class but forgot to generate or commit the Alembic migration.',
+        impact: 'Queries to this model will crash the backend with an UndefinedTable database error at runtime.',
+        fix: 'Run alembic revision --autogenerate to create the missing migration table.',
+      };
+    case 'DB002':
+      return {
+        what: 'A column declared on a SQLAlchemy model is missing from the database migration table.',
+        why: 'A new field was added to the Python model without an accompanying op.add_column in migrations.',
+        impact: 'Database queries selecting or inserting this model will fail with UndefinedColumn errors.',
+        fix: 'Add the missing column in an Alembic migration script.',
+      };
+    case 'DB003':
+      return {
+        what: 'The column data type in the Python model conflicts with the data type in the database migration.',
+        why: 'Type drift between Python declarations and SQL column definitions (e.g. Integer vs Text/String).',
+        impact: 'May cause runtime type conversion errors, truncation, or database driver serialization crashes.',
+        fix: 'Update either the SQLAlchemy column type or the migration definition to ensure consistent types.',
+      };
+    case 'DB007':
+      return {
+        what: 'The Alembic migration revision chain is broken or points to a non-existent down_revision.',
+        why: 'Merge conflict resolutions or deleted migration files created disconnected heads or missing links.',
+        impact: 'Database migrations cannot be applied in automated deployments (alembic upgrade head will fail).',
+        fix: 'Fix the down_revision pointer in the migration script to correctly chain from the parent revision.',
+      };
+    default:
+      return {
+        what: `GhostFlow detected a verified contract inconsistency for rule ${ruleId}: ${title}.`,
+        why: 'Static analysis observed a structural discrepancy between communicating components.',
+        impact: 'Can lead to runtime errors, unhandled exceptions, or schema validation rejections.',
+        fix: 'Inspect the verified source evidence below to reconcile the interface definitions.',
+      };
+  }
 }
 
 export function Dashboard({ onBack }: { onBack: () => void }) {
@@ -167,6 +246,9 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
   const [isHistorical, setIsHistorical] = useState(false);
   const [activeScanId, setActiveScanId] = useState<string | null>(null);
   const [activeScanTimestamp, setActiveScanTimestamp] = useState<string | null>(null);
+  const [showScorecardModal, setShowScorecardModal] = useState(false);
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [showPlainEnglish, setShowPlainEnglish] = useState(false);
 
   // OpenAPI Validation State
   const [openapiPath, setOpenapiPath] = useState('');
@@ -542,6 +624,7 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
     return report ? countFindingsByCategory(report.findings) : {
       frontend: 0,
       backend: 0,
+      database: 0,
       api: 0,
       configuration: 0,
       integration: 0,
@@ -550,6 +633,11 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
   }, [report]);
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [hideSymptoms, setHideSymptoms] = useState(false);
+
+  const symptomCount = useMemo(() => {
+    return report?.findings.filter((f) => f.is_symptom).length ?? 0;
+  }, [report]);
 
   const filteredFindings = useMemo(() => {
     return (report?.findings ?? []).filter((f) => {
@@ -569,7 +657,12 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
         return false;
       }
 
-      // 4. Search query filter
+      // 4. Suppressed symptom filter
+      if (hideSymptoms && f.is_symptom && !selectedRootCause) {
+        return false;
+      }
+
+      // 5. Search query filter
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
         const matchesTitle = f.title.toLowerCase().includes(q);
@@ -615,6 +708,18 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
           <Code2 size={17} /> API contracts
         </button>
         <button
+          className={`nav brand-button ${viewMode === 'impact' ? 'active' : ''}`}
+          onClick={() => setViewMode('impact')}
+        >
+          <GitBranch size={17} /> Change Impact
+        </button>
+        <button
+          className={`nav brand-button ${viewMode === 'verify' ? 'active' : ''}`}
+          onClick={() => setViewMode('verify')}
+        >
+          <ShieldCheck size={17} /> Verification
+        </button>
+        <button
           className={`nav brand-button ${viewMode === 'history' ? 'active' : ''}`}
           onClick={() => {
             setViewMode('history');
@@ -623,6 +728,12 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
         >
           <History size={17} /> Scan history
           {historyList.length > 0 && <span className="history-badge">{historyList.length}</span>}
+        </button>
+        <button
+          className={`nav brand-button ${viewMode === 'cloud' ? 'active' : ''}`}
+          onClick={() => setViewMode('cloud')}
+        >
+          <Cloud size={17} /> Cloud Workspace
         </button>
 
         <div className="sidebar-bottom">
@@ -636,9 +747,34 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
       <main className="main">
         <header className="topbar">
           <div className="breadcrumb">
-            Workspace <span>/</span> <b>{viewMode === 'history' ? 'Scan History' : viewMode === 'graph' ? 'Root-Cause Graph' : viewMode === 'list' ? 'API Contracts' : 'Overview'}</b>
+            Workspace <span>/</span> <b>{viewMode === 'cloud' ? 'Cloud Workspace' : viewMode === 'history' ? 'Scan History' : viewMode === 'graph' ? 'Root-Cause Graph' : viewMode === 'list' ? 'API Contracts' : viewMode === 'impact' ? 'Change Impact' : viewMode === 'verify' ? 'Independent Verification' : 'Overview'}</b>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <ThemeSelector />
+
+            <button
+              type="button"
+              className="btn-scorecard-action"
+              onClick={() => setShowScorecardModal(true)}
+              title="View Release Readiness Scorecard"
+              style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 10px', borderRadius: 6, background: '#131b26', border: '1px solid #263345', color: '#e2e8f0', fontSize: '0.78rem', cursor: 'pointer' }}
+            >
+              <ShieldCheck size={13} style={{ color: '#4ade80' }} />
+              <span>Scorecard</span>
+            </button>
+
+            <button
+              type="button"
+              className="btn-share-action"
+              onClick={() => setShowShareModal(true)}
+              title="Export & Share Diagnostic Report"
+              style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 10px', borderRadius: 6, background: '#131b26', border: '1px solid #263345', color: '#e2e8f0', fontSize: '0.78rem', cursor: 'pointer' }}
+            >
+              <Sparkles size={13} style={{ color: '#00f0ff' }} />
+              <span>Share Report</span>
+            </button>
+
+            <UserMenu />
             {isReadOnlyRepo && (
               <span className="badge-readonly" title="Remote or external repository analyzed in read-only sandbox">
                 <ShieldCheck size={11} style={{ marginRight: 4 }} /> READ-ONLY SANDBOX
@@ -681,7 +817,9 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
         </header>
 
         <section className="content">
-          {viewMode === 'history' ? (
+          {viewMode === 'cloud' ? (
+            <CloudWorkspace onBackToLocal={() => setViewMode('split')} />
+          ) : viewMode === 'history' ? (
             <HistoryView
               historyList={historyList}
               loading={historyLoading}
@@ -696,9 +834,64 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
                 setViewMode('split');
                 void runScan(DEMO_PATH);
               }}
+              onSwitchToCloud={() => setViewMode('cloud')}
             />
+          ) : viewMode === 'impact' ? (
+            <ChangeImpactView projectPath={projectPath} />
+          ) : viewMode === 'verify' ? (
+            <VerificationView projectPath={projectPath} currentFindings={report?.findings} />
           ) : (
             <>
+              {report && (
+                <div className="compact-project-bar">
+                  <div className="compact-project-info">
+                    <FolderGit2 size={16} style={{ color: 'var(--accent-lime)' }} />
+                    <span className="compact-project-label">Active Project:</span>
+                    <code className="compact-project-path">{projectPath}</code>
+                    <span
+                      className={`scan-mode-badge ${report.scan_mode === 'static_and_openapi' ? 'openapi' : 'static'}`}
+                      data-testid="compact-scan-mode-badge"
+                    >
+                      {report.scan_mode === 'static_and_openapi' ? (
+                        <>
+                          <BookOpen size={12} />
+                          <span>Static + OpenAPI</span>
+                        </>
+                      ) : (
+                        <>
+                          <Code2 size={12} />
+                          <span>Static Analysis</span>
+                        </>
+                      )}
+                    </span>
+                    {isReadOnlyRepo && (
+                      <span className="badge-readonly" title="Remote or external repository analyzed in read-only sandbox">
+                        <ShieldCheck size={11} style={{ marginRight: 4 }} /> READ-ONLY
+                      </span>
+                    )}
+                    {Boolean(report.monorepo_structure?.is_monorepo) && (
+                      <span className="badge-monorepo" title="Multi-root monorepo structure discovered">
+                        <Layers size={12} />
+                        <span>Monorepo ({(report.monorepo_structure?.roots_count as number) || 0} roots)</span>
+                      </span>
+                    )}
+                  </div>
+                  <div className="compact-project-stats">
+                    <span className="compact-stat-pill"><b>{report.findings.length}</b> findings</span>
+                    <span className="compact-stat-pill"><b>{report.frontend_calls}</b> calls</span>
+                    <span className="compact-stat-pill"><b>{report.backend_routes}</b> routes</span>
+                    <button
+                      type="button"
+                      className="btn-compact-rescan"
+                      onClick={() => void runScan()}
+                      disabled={loading}
+                      title="Run fresh scan on active project"
+                    >
+                      <RefreshCw size={12} className={loading ? 'spin' : ''} /> Rescan
+                    </button>
+                  </div>
+                </div>
+              )}
               <div className={`hero ${report ? 'hero-compact' : ''}`}>
             <div>
               <div className="eyebrow"><span /> EVIDENCE-BACKED REPAIR ASSISTANT</div>
@@ -880,6 +1073,18 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
                       onClick={() => setViewMode('list')}
                     >
                       <Code2 size={14} /> Contracts only
+                    </button>
+                    <button
+                      className={`view-btn ${(viewMode as ViewMode) === 'impact' ? 'active' : ''}`}
+                      onClick={() => setViewMode('impact')}
+                    >
+                      <GitBranch size={14} /> Change Impact
+                    </button>
+                    <button
+                      className={`view-btn ${(viewMode as ViewMode) === 'verify' ? 'active' : ''}`}
+                      onClick={() => setViewMode('verify')}
+                    >
+                      <ShieldCheck size={14} /> Verification
                     </button>
                   </div>
                   <div className="scanned-label">
@@ -1181,55 +1386,69 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
                       </div>
                     ) : (
                       <>
-                        <div className="category-filter-bar" role="group" aria-label="Filter by category">
-                          <button
-                            type="button"
-                            className={`cat-filter-btn ${categoryFilter === 'all' ? 'active' : ''}`}
-                            onClick={() => setCategoryFilter('all')}
-                          >
-                            All Categories <span className="cat-filter-count">{report.findings.length}</span>
-                          </button>
-                          {CATEGORY_ORDER.map((catKey) => {
-                            const meta = CATEGORIES[catKey];
-                            const count = categoryCounts[catKey];
-                            return (
+                        <div className="unified-filter-toolbar">
+                          <div className="toolbar-row">
+                            <div className="category-filter-bar" role="group" aria-label="Filter by category">
                               <button
-                                key={catKey}
                                 type="button"
-                                className={`cat-filter-btn ${categoryFilter === catKey ? 'active' : ''}`}
-                                onClick={() => setCategoryFilter(catKey)}
+                                className={`cat-filter-btn ${categoryFilter === 'all' ? 'active' : ''}`}
+                                onClick={() => setCategoryFilter('all')}
                               >
-                                {meta.shortLabel} <span className="cat-filter-count">{count}</span>
+                                All Categories <span className="cat-filter-count">{report.findings.length}</span>
                               </button>
-                            );
-                          })}
-                        </div>
-
-                        <div className="filter-tabs" role="tablist" aria-label="Filter findings">
-                          <button
-                            className={`filter-tab ${filter === 'all' ? 'active' : ''}`}
-                            onClick={() => setFilter('all')}
-                          >
-                            All <span>{report.findings.length}</span>
-                          </button>
-                          <button
-                            className={`filter-tab ${filter === 'high' ? 'active' : ''}`}
-                            onClick={() => setFilter('high')}
-                          >
-                            High <span>{highCount}</span>
-                          </button>
-                          <button
-                            className={`filter-tab ${filter === 'medium' ? 'active' : ''}`}
-                            onClick={() => setFilter('medium')}
-                          >
-                            Medium <span>{mediumCount}</span>
-                          </button>
-                          <button
-                            className={`filter-tab ${filter === 'schema' ? 'active' : ''}`}
-                            onClick={() => setFilter('schema')}
-                          >
-                            Schema <span>{schemaCount}</span>
-                          </button>
+                              {CATEGORY_ORDER.map((catKey) => {
+                                const meta = CATEGORIES[catKey];
+                                const count = categoryCounts[catKey];
+                                return (
+                                  <button
+                                    key={catKey}
+                                    type="button"
+                                    className={`cat-filter-btn ${categoryFilter === catKey ? 'active' : ''}`}
+                                    onClick={() => setCategoryFilter(catKey)}
+                                  >
+                                    {meta.shortLabel} <span className="cat-filter-count">{count}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <div className="filter-tabs" role="tablist" aria-label="Filter findings">
+                              <button
+                                className={`filter-tab ${filter === 'all' ? 'active' : ''}`}
+                                onClick={() => setFilter('all')}
+                              >
+                                All <span>{report.findings.length}</span>
+                              </button>
+                              <button
+                                className={`filter-tab ${filter === 'high' ? 'active' : ''}`}
+                                onClick={() => setFilter('high')}
+                              >
+                                High <span>{highCount}</span>
+                              </button>
+                              <button
+                                className={`filter-tab ${filter === 'medium' ? 'active' : ''}`}
+                                onClick={() => setFilter('medium')}
+                              >
+                                Medium <span>{mediumCount}</span>
+                              </button>
+                              <button
+                                className={`filter-tab ${filter === 'schema' ? 'active' : ''}`}
+                                onClick={() => setFilter('schema')}
+                              >
+                                Schema <span>{schemaCount}</span>
+                              </button>
+                              {symptomCount > 0 && !selectedRootCause && (
+                                <button
+                                  type="button"
+                                  className={`symptom-toggle-btn ${hideSymptoms ? 'active' : ''}`}
+                                  onClick={() => setHideSymptoms(!hideSymptoms)}
+                                  title={hideSymptoms ? 'Show all findings including secondary symptoms' : 'Hide secondary symptoms grouped under root causes'}
+                                >
+                                  <GitFork size={13} />
+                                  <span>{hideSymptoms ? `Show ${symptomCount} Symptoms` : `Hide ${symptomCount} Symptoms`}</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
                         </div>
 
                         {filteredFindings.length === 0 ? (
@@ -1255,6 +1474,11 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
                                       <span>{f.rule_id}</span>
                                       <span className={`category-pill badge-cat-${cat}`}>{catMeta.shortLabel}</span>
                                       <span className={`severity ${f.severity}`}>{f.severity}</span>
+                                      {f.is_symptom && (
+                                        <span className="badge-symptom" title={f.suppression_reason || 'Grouped under root cause'}>
+                                          ↳ Symptom
+                                        </span>
+                                      )}
                                     </div>
                                     <b>{f.title}</b>
                                     <p>{f.message}</p>
@@ -2081,6 +2305,90 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
                         <h3>{selectedFinding.title}</h3>
                         <p>{selectedFinding.message}</p>
 
+                        {/* Plain English Beginner Explanation Toggle & Card */}
+                        <div className="plain-english-section" style={{ margin: '12px 0' }}>
+                          <button
+                            type="button"
+                            className="btn-plain-english-toggle"
+                            onClick={() => setShowPlainEnglish(!showPlainEnglish)}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              padding: '5px 10px',
+                              borderRadius: 6,
+                              background: showPlainEnglish ? 'rgba(0, 240, 255, 0.15)' : '#131b26',
+                              border: '1px solid',
+                              borderColor: showPlainEnglish ? '#00f0ff' : '#263345',
+                              color: showPlainEnglish ? '#00f0ff' : '#94a3b8',
+                              fontSize: '0.76rem',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <BookOpen size={13} />
+                            <span>{showPlainEnglish ? 'Hide Beginner Explanation' : 'Plain-English Breakdown'}</span>
+                          </button>
+
+                          {showPlainEnglish && (() => {
+                            const exp = getPlainEnglishExplanation(selectedFinding.rule_id, selectedFinding.title);
+                            return (
+                              <div
+                                className="plain-english-card"
+                                data-testid="plain-english-card"
+                                style={{
+                                  marginTop: 8,
+                                  padding: 12,
+                                  background: '#0d1520',
+                                  border: '1px solid #1e293b',
+                                  borderRadius: 8,
+                                  fontSize: '0.8rem',
+                                  color: '#cbd5e1',
+                                }}
+                              >
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 8 }}>
+                                  <div>
+                                    <b style={{ color: '#38bdf8' }}>What this means:</b>
+                                    <div style={{ marginTop: 2 }}>{exp.what}</div>
+                                  </div>
+                                  <div>
+                                    <b style={{ color: '#fbbf24' }}>Why it happened:</b>
+                                    <div style={{ marginTop: 2 }}>{exp.why}</div>
+                                  </div>
+                                  <div>
+                                    <b style={{ color: '#f87171' }}>Runtime impact:</b>
+                                    <div style={{ marginTop: 2 }}>{exp.impact}</div>
+                                  </div>
+                                  <div>
+                                    <b style={{ color: '#4ade80' }}>How to fix:</b>
+                                    <div style={{ marginTop: 2 }}>{exp.fix}</div>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })()}
+                        </div>
+
+                        {selectedFinding.is_symptom && (
+                          <div className="symptom-info-banner" data-testid="symptom-info-banner">
+                            <Info size={15} style={{ flexShrink: 0, marginTop: 2, color: '#38bdf8' }} />
+                            <div>
+                              <b>Cascading Symptom:</b> {selectedFinding.suppression_reason || 'This issue is a dependent symptom of a higher-level root cause.'}
+                              {Boolean(selectedFinding.parent_root_cause_id) && (
+                                <button
+                                  type="button"
+                                  className="symptom-parent-link"
+                                  onClick={() => {
+                                    const rc = report.root_causes?.find((r) => r.id === selectedFinding.parent_root_cause_id);
+                                    if (rc) setSelectedRootCause(rc);
+                                  }}
+                                >
+                                  ↳ View Parent Root Cause
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
                         {selectedFinding.details && (
                           <div className="schema-diff-box">
                             <div className="schema-diff-header">
@@ -2217,6 +2525,26 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
           onClose={() => setShowConnectModal(false)}
         />
       )}
+
+      {/* Release Readiness Scorecard Modal */}
+      <ReleaseScorecard
+        isOpen={showScorecardModal}
+        onClose={() => setShowScorecardModal(false)}
+        findings={report?.findings || []}
+        projectPath={projectPath}
+        routesCount={report?.backend_routes || 0}
+        callsCount={report?.frontend_calls || 0}
+      />
+
+      {/* Shareable Report Modal */}
+      <ShareableReportModal
+        isOpen={showShareModal}
+        onClose={() => setShowShareModal(false)}
+        findings={report?.findings || []}
+        projectPath={projectPath}
+        routesCount={report?.backend_routes || 0}
+        callsCount={report?.frontend_calls || 0}
+      />
     </div>
   );
 }

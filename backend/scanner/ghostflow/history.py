@@ -428,4 +428,3 @@ def compare_historical_scans(
         older_timestamp=older_detail.timestamp,
         newer_timestamp=newer_detail.timestamp,
     )
-

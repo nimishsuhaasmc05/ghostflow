@@ -88,4 +88,3 @@ def test_cli_invalid_openapi_path(capsys):
     captured = capsys.readouterr()
     assert "Scan failed:" in captured.err
     assert "does not exist" in captured.err or "outside" in captured.err
-

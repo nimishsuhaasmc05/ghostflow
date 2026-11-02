@@ -80,6 +80,16 @@ describe('Multi-Category Mapping Engine', () => {
       confidence: 0.9,
       recommendation: 'Add to requirements.txt',
     },
+    {
+      id: 'f8',
+      rule_id: 'DB001',
+      severity: 'high',
+      title: 'Model / Migration Table Mismatch',
+      message: 'Model declared in SQLAlchemy but missing in Alembic migration',
+      evidence: [],
+      confidence: 0.95,
+      recommendation: 'Generate migration',
+    },
   ];
 
   it('correctly maps rules to their respective standardized categories', () => {
@@ -90,9 +100,10 @@ describe('Multi-Category Mapping Engine', () => {
     expect(getFindingCategory(sampleFindings[4])).toBe('configuration');
     expect(getFindingCategory(sampleFindings[5])).toBe('integration');
     expect(getFindingCategory(sampleFindings[6])).toBe('build');
+    expect(getFindingCategory(sampleFindings[7])).toBe('database');
   });
 
-  it('accurately tallies finding counts across all 6 categories', () => {
+  it('accurately tallies finding counts across all categories', () => {
     const counts = countFindingsByCategory(sampleFindings);
     expect(counts.frontend).toBe(1);
     expect(counts.backend).toBe(1);
@@ -100,6 +111,7 @@ describe('Multi-Category Mapping Engine', () => {
     expect(counts.configuration).toBe(1);
     expect(counts.integration).toBe(1);
     expect(counts.build).toBe(1);
+    expect(counts.database).toBe(1);
   });
 
   it('groups findings by category dictionary correctly', () => {
@@ -110,10 +122,11 @@ describe('Multi-Category Mapping Engine', () => {
     expect(groups.configuration).toHaveLength(1);
     expect(groups.integration).toHaveLength(1);
     expect(groups.build).toHaveLength(1);
+    expect(groups.database).toHaveLength(1);
   });
 
-  it('maintains complete category metadata for all 6 categories', () => {
-    expect(CATEGORY_ORDER).toHaveLength(6);
+  it('maintains complete category metadata for all categories', () => {
+    expect(CATEGORY_ORDER).toHaveLength(7);
     CATEGORY_ORDER.forEach((catKey) => {
       const meta = CATEGORIES[catKey];
       expect(meta).toBeDefined();
@@ -124,4 +137,3 @@ describe('Multi-Category Mapping Engine', () => {
     });
   });
 });
-

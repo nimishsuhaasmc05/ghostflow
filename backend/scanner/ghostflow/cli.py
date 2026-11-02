@@ -73,9 +73,15 @@ def format_text_report(report: dict) -> str:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    if argv is None:
+        argv = sys.argv[1:]
+    if argv and argv[0] == "pr":
+        from .pr_cli import main as pr_main
+        return pr_main(argv[1:])
+
     parser = argparse.ArgumentParser(
         prog="ghostflow",
-        description="GhostFlow — Local-first frontend/backend API contract analyzer",
+        description="GhostFlow — Local-first frontend/backend API contract analyzer and PR intelligence engine",
     )
     parser.add_argument(
         "project_path",

@@ -750,6 +750,9 @@ def scan_project(
     if not root.is_dir():
         raise ValueError(f"Project path is not a directory: {root}")
 
+    from .monorepo import discover_monorepo
+    mono = discover_monorepo(root)
+
     # Monorepo layout discovery with root fallback
     candidates_fe = [
         root / "frontend" / "src",
@@ -768,10 +771,10 @@ def scan_project(
     if (root / "src").is_dir() and any((root / d).is_dir() for d in ("server", "backend", "api")):
         candidates_fe.insert(0, root / "src")
 
-    frontend_root = root
+    fallback_fe = root
     for cand in candidates_fe:
         if cand.is_dir():
-            frontend_root = cand
+            fallback_fe = cand
             break
 
     candidates_be = [
@@ -784,11 +787,15 @@ def scan_project(
         root / "packages" / "backend",
         root / "packages" / "server",
     ]
-    backend_root = root
+    fallback_be = root
     for cand in candidates_be:
         if cand.is_dir():
-            backend_root = cand
+            fallback_be = cand
             break
+
+    fe_roots = list(dict.fromkeys(p.resolve() for p in (mono.frontend_roots if mono.frontend_roots else [fallback_fe])))
+    be_roots = list(dict.fromkeys(p.resolve() for p in (mono.backend_roots if mono.backend_roots else [fallback_be])))
+    sh_roots = list(dict.fromkeys(p.resolve() for p in mono.shared_roots))
 
     from .frontend import extract_frontend_models, extract_frontend_calls
     from .backend import extract_backend_models, extract_backend_routes
@@ -803,11 +810,39 @@ def scan_project(
     )
     from .repair import validate_safe_path
 
-    fe_models = extract_frontend_models(frontend_root)
-    be_models = extract_backend_models(backend_root)
+    fe_models: dict[str, SchemaModel] = {}
+    for r_dir in list(dict.fromkeys(sh_roots + fe_roots)):
+        fe_models.update(extract_frontend_models(r_dir))
 
-    calls = extract_frontend_calls(frontend_root, fe_models)
-    routes = extract_backend_routes(backend_root, be_models)
+    be_models: dict[str, SchemaModel] = {}
+    for r_dir in list(dict.fromkeys(sh_roots + be_roots)):
+        be_models.update(extract_backend_models(r_dir))
+
+    raw_calls: list[ApiCall] = []
+    for f_dir in fe_roots:
+        raw_calls.extend(extract_frontend_calls(f_dir, fe_models))
+
+    # De-duplicate calls extracted from overlapping roots
+    seen_call_keys: set[tuple[str, str, str, int]] = set()
+    calls: list[ApiCall] = []
+    for c in raw_calls:
+        ckey = (c.method, c.path, c.file, c.line)
+        if ckey not in seen_call_keys:
+            seen_call_keys.add(ckey)
+            calls.append(c)
+
+    raw_routes: list[ApiRoute] = []
+    for b_dir in be_roots:
+        raw_routes.extend(extract_backend_routes(b_dir, be_models))
+
+    # De-duplicate routes extracted from overlapping roots
+    seen_route_keys: set[tuple[str, str, str, int]] = set()
+    routes: list[ApiRoute] = []
+    for r in raw_routes:
+        rkey = (r.method, r.path, r.file, r.line)
+        if rkey not in seen_route_keys:
+            seen_route_keys.add(rkey)
+            routes.append(r)
 
     findings = analyze(calls, routes)
 
@@ -824,11 +859,16 @@ def scan_project(
     findings = findings + _analyze_backend(root)
 
     # WebSocket Integration diagnostics (INT002)
-    findings = findings + _check_websocket_integration(frontend_root, routes)
+    for f_dir in fe_roots:
+        findings = findings + _check_websocket_integration(f_dir, routes)
 
     # Build & Dependency diagnostics (BLD001, BLD002, BLD003)
     from .build_diagnostics import analyze_build_diagnostics as _analyze_build
     findings = findings + _analyze_build(root)
+
+    # Database schema diagnostics (DB001-DB007)
+    from .db_diagnostics import analyze_database_diagnostics as _analyze_db
+    findings = findings + _analyze_db(root)
 
     # Optional OpenAPI Discovery & Cross-Validation
     spec_file: Path | None = None
@@ -919,4 +959,5 @@ def scan_project(
         "root_causes": [rc.model_dump() for rc in root_causes],
         "finding_relationships": [fr.model_dump() for fr in finding_relationships],
         "graph": graph.model_dump(),
+        "monorepo_structure": mono.to_dict(),
     }

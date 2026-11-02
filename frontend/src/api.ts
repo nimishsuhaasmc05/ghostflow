@@ -1,6 +1,8 @@
 import type {
+  ChangeImpactReport,
   Finding,
   GitHubValidateResponse,
+  IndependentVerificationReport,
   IntelligentRepairProposal,
   PatchProposal,
   ProposalExecutionResult,
@@ -446,4 +448,49 @@ export async function rollbackTransaction(
     timeoutMs,
   );
   return handleResponse<ProposalExecutionResult>(response, 'Failed to rollback transaction');
+}
+
+export async function getChangeImpact(
+  projectPath: string,
+  baseRef?: string | null,
+  timeoutMs: number = DEFAULT_TIMEOUT_MS,
+): Promise<ChangeImpactReport> {
+  const response = await safeFetch(
+    `${API_BASE}/api/impact`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ project_path: projectPath, base_ref: baseRef || null }),
+    },
+    timeoutMs,
+  );
+  return handleResponse<ChangeImpactReport>(response, 'Failed to analyze change impact');
+}
+
+export async function verifyTransition(
+  projectPath: string,
+  options?: {
+    beforeScanId?: string | null;
+    afterScanId?: string | null;
+    beforeFindings?: Finding[] | null;
+    afterFindings?: Finding[] | null;
+  },
+  timeoutMs: number = DEFAULT_TIMEOUT_MS,
+): Promise<IndependentVerificationReport> {
+  const response = await safeFetch(
+    `${API_BASE}/api/verify`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        project_path: projectPath,
+        before_scan_id: options?.beforeScanId || null,
+        after_scan_id: options?.afterScanId || null,
+        before_findings: options?.beforeFindings || null,
+        after_findings: options?.afterFindings || null,
+      }),
+    },
+    timeoutMs,
+  );
+  return handleResponse<IndependentVerificationReport>(response, 'Failed to verify defect transition');
 }

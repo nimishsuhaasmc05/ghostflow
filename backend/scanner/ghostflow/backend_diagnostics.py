@@ -114,7 +114,7 @@ def _normalise_file(filepath: str) -> str:
 
 def _get_search_roots(root: Path, importer_path: Path) -> list[Path]:
     """Compute candidate Python search roots for the given importer file.
-    
+
     Includes project root, conventional source directories (backend, src, app),
     and directory ancestors of the importer file up to root.
     """
@@ -180,7 +180,7 @@ def _is_local_top_package(name: str, search_roots: list[Path]) -> bool:
 
 def _get_module_symbols(file_path: Path) -> tuple[set[str], bool]:
     """Extract declared top-level symbols from a Python source file.
-    
+
     Returns (symbols, has_dynamic) where has_dynamic is True if wildcard imports
     or dynamic attribute lookups (__getattr__) are present.
     """
@@ -236,7 +236,7 @@ def _resolve_relative_import(
     root_resolved: Path,
 ) -> tuple[str, str | None]:
     """Resolve a relative import against the project root.
-    
+
     Returns (status, detail):
       - ("ok", resolved_path)
       - ("path_traversal", escaped_path)
@@ -310,7 +310,7 @@ def _resolve_absolute_import(
     root_resolved: Path,
 ) -> tuple[str, str | None]:
     """Resolve an absolute import against project search roots.
-    
+
     Returns (status, detail):
       - ("ok", resolved_path)
       - ("suppressed", reason)   # stdlib or third-party dependency
@@ -388,7 +388,7 @@ def _resolve_absolute_import(
 
 def analyze_backend_diagnostics(root: Path) -> list[Finding]:
     """Analyze Python files in root for unresolved imports (BE001).
-    
+
     Pure static analysis using Python AST. Never imports modules or executes code.
     """
     root_resolved = root.resolve()

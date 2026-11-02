@@ -47,9 +47,10 @@ export function ArchitectureCanvas3D({
     isInteracting: false,
     selectedNodeId,
     onSelectNode,
+    resetCamera: () => {},
   });
 
-  stateRef.current.autoRotate = autoRotate;
+  stateRef.current.autoRotate = isReducedMotion ? false : autoRotate;
   stateRef.current.selectedNodeId = selectedNodeId;
   stateRef.current.onSelectNode = onSelectNode;
 
@@ -104,84 +105,143 @@ export function ArchitectureCanvas3D({
     dirLight.position.set(0, 100, 50);
     scene.add(dirLight);
 
-    // 4. Grid floor
+    // 4. Subtle Architecture Layer Floor Frames (Frontend, Backend, Database)
+    // Base floor grid
     const gridHelper = new THREE.GridHelper(260, 26, 0x00f0ff, 0x121a24);
     gridHelper.position.y = -60;
     scene.add(gridHelper);
 
-    // 5. Position nodes in 3D space based on role/type
+    // Frontend Layer Plane at Y: 42, Z: 32 (Cyan)
+    const feGrid = new THREE.GridHelper(160, 8, 0x00f0ff, 0x092636);
+    feGrid.position.set(0, 42, 32);
+    (feGrid.material as THREE.Material).transparent = true;
+    (feGrid.material as THREE.Material).opacity = 0.25;
+    scene.add(feGrid);
+
+    // Backend Services Layer Plane at Y: 6, Z: 0 (Emerald Green)
+    const beGrid = new THREE.GridHelper(160, 8, 0x10b981, 0x082b1c);
+    beGrid.position.set(0, 6, 0);
+    (beGrid.material as THREE.Material).transparent = true;
+    (beGrid.material as THREE.Material).opacity = 0.22;
+    scene.add(beGrid);
+
+    // Database / Schema Layer Plane at Y: -32, Z: -32 (Violet)
+    const dbGrid = new THREE.GridHelper(160, 8, 0x8b5cf6, 0x1b1130);
+    dbGrid.position.set(0, -32, -32);
+    (dbGrid.material as THREE.Material).transparent = true;
+    (dbGrid.material as THREE.Material).opacity = 0.25;
+    scene.add(dbGrid);
+
+    // 5. Position nodes in 3D space grouped strictly by architectural layer
     const nodePositionMap = new Map<string, THREE.Vector3>();
     const nodeMeshes: { mesh: THREE.Mesh; node: GraphNode; baseColor: THREE.Color }[] = [];
 
     const nodes = graph?.nodes || [];
     setNodeCount(nodes.length);
 
-    // Grouping by type
-    const feCalls = nodes.filter((n) => n.type === 'frontend_call');
-    const beRoutes = nodes.filter((n) => n.type === 'backend_route');
-    const schemas = nodes.filter((n) => n.type === 'schema_model');
-    const findingNodes = nodes.filter((n) => n.type === 'finding');
+    // Classify nodes into architectural tiers
+    const feNodes = nodes.filter(
+      (n) => n.type === 'frontend_call' || (n.role === 'frontend' && n.type !== 'finding')
+    );
+    const beNodes = nodes.filter(
+      (n) =>
+        (n.type === 'backend_route' || (n.role === 'backend' && n.type !== 'schema_model')) &&
+        n.type !== 'finding'
+    );
+    const dbNodes = nodes.filter(
+      (n) =>
+        n.type === 'schema_model' ||
+        Boolean(n.metadata?.model_name) ||
+        n.id.startsWith('db:') ||
+        n.id.startsWith('schema:')
+    );
     const rootCauses = nodes.filter((n) => n.type === 'root_cause');
-    const componentFiles = nodes.filter((n) => n.type === 'component_file');
+    const findingNodes = nodes.filter((n) => n.type === 'finding');
+    const otherNodes = nodes.filter(
+      (n) =>
+        !feNodes.includes(n) &&
+        !beNodes.includes(n) &&
+        !dbNodes.includes(n) &&
+        !rootCauses.includes(n) &&
+        !findingNodes.includes(n)
+    );
 
+    // Position Root Causes (Top alert plane: Y = 68, Z = 16)
     rootCauses.forEach((n, idx) => {
       const pos = new THREE.Vector3(
-        (idx - rootCauses.length / 2) * 35,
-        60,
-        20
+        (idx - (rootCauses.length - 1) / 2) * 36,
+        68,
+        16
       );
       nodePositionMap.set(n.id, pos);
     });
 
-    componentFiles.forEach((n, idx) => {
+    // Position Frontend Layer (Y: 42, Z: 32)
+    feNodes.forEach((n, idx) => {
+      const count = Math.max(feNodes.length, 1);
       const pos = new THREE.Vector3(
-        (idx - componentFiles.length / 2) * 25,
-        -45,
-        (idx % 2 === 0 ? 15 : -15)
+        (idx - (count - 1) / 2) * 26,
+        42,
+        32 + (idx % 2 === 0 ? 4 : -4)
       );
       nodePositionMap.set(n.id, pos);
     });
 
-    // Layout rings / layers
-    feCalls.forEach((n, idx) => {
-      const angle = (idx / Math.max(feCalls.length, 1)) * Math.PI * 1.5 - Math.PI * 0.75;
-      const radius = 55 + (idx % 2) * 15;
+    // Position Backend Services Layer (Y: 6, Z: 0)
+    beNodes.forEach((n, idx) => {
+      const count = Math.max(beNodes.length, 1);
       const pos = new THREE.Vector3(
-        -55 + Math.cos(angle) * 20,
-        Math.sin(angle) * radius * 0.6,
-        (idx % 3 - 1) * 20
+        (idx - (count - 1) / 2) * 26,
+        6,
+        (idx % 2 === 0 ? 5 : -5)
       );
       nodePositionMap.set(n.id, pos);
     });
 
-    beRoutes.forEach((n, idx) => {
-      const angle = (idx / Math.max(beRoutes.length, 1)) * Math.PI * 1.5 - Math.PI * 0.75;
-      const radius = 55 + (idx % 2) * 15;
+    // Position Database / Schema Layer (Y: -32, Z: -32)
+    dbNodes.forEach((n, idx) => {
+      const count = Math.max(dbNodes.length, 1);
       const pos = new THREE.Vector3(
-        55 + Math.cos(angle) * 20,
-        Math.sin(angle) * radius * 0.6,
-        (idx % 3 - 1) * 20
+        (idx - (count - 1) / 2) * 26,
+        -32,
+        -32 + (idx % 2 === 0 ? 4 : -4)
       );
       nodePositionMap.set(n.id, pos);
     });
 
-    schemas.forEach((n, idx) => {
+    // Position Remaining/Shared Component Nodes (Y: -12, Z: 10)
+    otherNodes.forEach((n, idx) => {
+      const count = Math.max(otherNodes.length, 1);
       const pos = new THREE.Vector3(
-        0,
-        (idx - schemas.length / 2) * 18,
-        (idx % 2 === 0 ? 25 : -25)
+        (idx - (count - 1) / 2) * 22,
+        -12,
+        10
       );
       nodePositionMap.set(n.id, pos);
     });
 
+    // Position Finding Nodes: offset near their connected target if possible
     findingNodes.forEach((n, idx) => {
-      // Position finding nodes slightly offset in front
-      const pos = new THREE.Vector3(
-        (idx % 2 === 0 ? -25 : 25),
-        25 + (idx % 4) * 12,
-        35
-      );
-      nodePositionMap.set(n.id, pos);
+      const targetEdge = graph?.edges?.find((e) => e.target === n.id || e.source === n.id);
+      const anchorNodeId = targetEdge ? (targetEdge.source === n.id ? targetEdge.target : targetEdge.source) : null;
+      const anchorPos = anchorNodeId ? nodePositionMap.get(anchorNodeId) : null;
+
+      if (anchorPos) {
+        const offsetAngle = (idx % 4) * (Math.PI / 2);
+        const pos = new THREE.Vector3(
+          anchorPos.x + Math.cos(offsetAngle) * 12,
+          anchorPos.y + 12,
+          anchorPos.z + Math.sin(offsetAngle) * 8
+        );
+        nodePositionMap.set(n.id, pos);
+      } else {
+        const pos = new THREE.Vector3(
+          (idx - (findingNodes.length - 1) / 2) * 24,
+          24,
+          18
+        );
+        nodePositionMap.set(n.id, pos);
+      }
     });
 
     // Create 3D Meshes for nodes
@@ -197,7 +257,7 @@ export function ArchitectureCanvas3D({
         geom = new THREE.BoxGeometry(7, 7, 7);
         colorHex = 0x10b981; // Emerald green
       } else if (node.type === 'schema_model') {
-        geom = new THREE.OctahedronGeometry(5);
+        geom = new THREE.OctahedronGeometry(5.2);
         colorHex = 0x8b5cf6; // Violet
       } else if (node.type === 'root_cause') {
         geom = new THREE.DodecahedronGeometry(6.5);
@@ -206,7 +266,7 @@ export function ArchitectureCanvas3D({
         geom = new THREE.BoxGeometry(5.5, 5.5, 5.5);
         colorHex = 0xf59e0b; // Warm amber
       } else {
-        // Finding node
+        // Finding / defect node
         geom = new THREE.IcosahedronGeometry(4.5);
         colorHex = 0xccff00; // Acid lime
       }
@@ -231,7 +291,7 @@ export function ArchitectureCanvas3D({
       });
     });
 
-    // 6. Create 3D Connecting Edges
+    // 6. Create 3D Connecting Edges (Distinguish Confirmed vs Inferred)
     const edges = graph?.edges || [];
     const edgeLines: THREE.Line[] = [];
     const particlePositions: number[] = [];
@@ -242,34 +302,56 @@ export function ArchitectureCanvas3D({
       if (!startPos || !endPos) return;
 
       const midPoint = new THREE.Vector3().addVectors(startPos, endPos).multiplyScalar(0.5);
-      midPoint.y += 12; // Arched curve in 3D
-      midPoint.z += (Math.random() - 0.5) * 10;
+      midPoint.y += 10; // Arched curve in 3D
 
       const curve = new THREE.QuadraticBezierCurve3(startPos, midPoint, endPos);
       const points = curve.getPoints(24);
       const geom = new THREE.BufferGeometry().setFromPoints(points);
 
       const isMismatch = edge.is_mismatch || edge.type === 'flags_issue';
-      const edgeColor = isMismatch ? 0xccff00 : 0x00f0ff; // Acid lime or Cyan
+      const isInferred = Boolean(
+        edge.is_inferred ||
+        (edge.metadata && (edge.metadata.isInferred || edge.metadata.candidate)) ||
+        edge.id.includes('inferred') ||
+        edge.id.includes('candidate')
+      );
 
-      const mat = new THREE.LineBasicMaterial({
-        color: edgeColor,
-        transparent: true,
-        opacity: isMismatch ? 0.85 : 0.45,
-        linewidth: isMismatch ? 2 : 1,
-      });
+      const edgeColor = isMismatch ? 0xccff00 : (isInferred ? 0x94a3b8 : 0x00f0ff);
 
-      const line = new THREE.Line(geom, mat);
+      let line: THREE.Line;
+      if (isInferred) {
+        // Dashed edge for candidate / inferred relationships
+        const mat = new THREE.LineDashedMaterial({
+          color: edgeColor,
+          transparent: true,
+          opacity: 0.65,
+          dashSize: 3,
+          gapSize: 2,
+        });
+        line = new THREE.Line(geom, mat);
+        line.computeLineDistances();
+      } else {
+        // Solid edge for confirmed relationships
+        const mat = new THREE.LineBasicMaterial({
+          color: edgeColor,
+          transparent: true,
+          opacity: isMismatch ? 0.9 : 0.45,
+        });
+        line = new THREE.Line(geom, mat);
+      }
+
       scene.add(line);
       edgeLines.push(line);
 
-      // Add particles along curve
-      for (let i = 0; i < points.length; i += 4) {
-        particlePositions.push(points[i].x, points[i].y, points[i].z);
+      // Only add animated flowing particles along confirmed edges if reduced-motion is not requested
+      if (!isInferred && !isReducedMotion) {
+        for (let i = 0; i < points.length; i += 4) {
+          particlePositions.push(points[i].x, points[i].y, points[i].z);
+        }
       }
     });
 
-    // Particles system
+    // Particles system for flow visualization
     let particleSystem: THREE.Points | null = null;
     if (particlePositions.length > 0) {
       const pGeom = new THREE.BufferGeometry();
@@ -346,6 +428,13 @@ export function ArchitectureCanvas3D({
       camera.lookAt(0, 0, 0);
     };
 
+    stateRef.current.resetCamera = () => {
+      sphericalTheta = 0;
+      sphericalPhi = Math.PI / 3;
+      cameraRadius = 180;
+      updateCameraPos();
+    };
+
     const handleMouseDown = (e: MouseEvent) => {
       if (e.button === 0) {
         isDragging = true;
@@ -385,16 +474,16 @@ export function ArchitectureCanvas3D({
     window.addEventListener('mousemove', handleMouseDrag);
     renderer.domElement.addEventListener('wheel', handleWheel, { passive: false });
 
-    // 8. Animation Loop
+    // 8. Animation Loop with Reduced-Motion Awareness
     let animId: number;
-    let clock = new THREE.Clock();
+    const clock = new THREE.Clock();
 
     const animate = () => {
       animId = requestAnimationFrame(animate);
       const elapsedTime = clock.getElapsedTime();
 
-      // Slow orbital drift
-      if (stateRef.current.autoRotate && !isDragging) {
+      // Slow orbital drift (disabled under reduced motion)
+      if (stateRef.current.autoRotate && !isDragging && !isReducedMotion) {
         sphericalTheta += 0.002;
         updateCameraPos();
       }
@@ -407,12 +496,12 @@ export function ArchitectureCanvas3D({
 
         if (isSelected) {
           mat.emissive.setHex(0xffffff);
-          mat.emissiveIntensity = 0.8 + Math.sin(elapsedTime * 6) * 0.2;
+          mat.emissiveIntensity = isReducedMotion ? 0.9 : 0.8 + Math.sin(elapsedTime * 6) * 0.2;
           mesh.scale.setScalar(1.25);
         } else if (isFinding) {
           mat.emissive.copy(baseColor);
-          mat.emissiveIntensity = 0.4 + Math.sin(elapsedTime * 4) * 0.3;
-          mesh.scale.setScalar(1.0 + Math.sin(elapsedTime * 3) * 0.08);
+          mat.emissiveIntensity = isReducedMotion ? 0.5 : 0.4 + Math.sin(elapsedTime * 4) * 0.3;
+          mesh.scale.setScalar(isReducedMotion ? 1.05 : 1.0 + Math.sin(elapsedTime * 3) * 0.08);
         } else {
           mat.emissive.copy(baseColor);
           mat.emissiveIntensity = 0.35;
@@ -472,11 +561,7 @@ export function ArchitectureCanvas3D({
   }, [graph, isReducedMotion]);
 
   const resetView = () => {
-    const camera = stateRef.current.camera;
-    if (camera) {
-      camera.position.set(0, 40, 180);
-      camera.lookAt(0, 0, 0);
-    }
+    stateRef.current.resetCamera();
   };
 
   if (webglError) {
@@ -606,27 +691,43 @@ export function ArchitectureCanvas3D({
           <span><b>3D Architecture Space</b> ({nodeCount} nodes{findings.length > 0 ? `, ${findings.length} findings` : ''})</span>
         </div>
         <div className="canvas-3d-actions">
+          {onSwitchTo2D && (
+            <button
+              className="btn-toolbar"
+              onClick={onSwitchTo2D}
+              title="Return to 2D Flow Graph"
+              style={{ borderColor: 'rgba(0, 240, 255, 0.4)', color: '#00f0ff' }}
+            >
+              <Layers size={13} />
+              <span>Return to 2D</span>
+            </button>
+          )}
           <button
             className={`btn-toolbar ${autoRotate ? 'active' : ''}`}
             onClick={() => setAutoRotate(!autoRotate)}
             title={autoRotate ? 'Pause Orbit' : 'Start Orbit'}
+            disabled={isReducedMotion}
           >
-            {autoRotate ? <Pause size={13} /> : <Play size={13} />}
-            <span>{autoRotate ? 'Rotating' : 'Static'}</span>
+            {autoRotate && !isReducedMotion ? <Pause size={13} /> : <Play size={13} />}
+            <span>{autoRotate && !isReducedMotion ? 'Rotating' : 'Static'}</span>
           </button>
           <button className="btn-toolbar" onClick={resetView} title="Reset Camera">
             <RotateCcw size={13} />
-            <span>Reset</span>
+            <span>Reset View</span>
           </button>
         </div>
       </div>
 
-      {/* Legend */}
+      {/* Layer-Aware Legend */}
       <div className="canvas-3d-legend">
-        <div className="legend-item"><span className="legend-dot fe" /> Frontend Calls</div>
-        <div className="legend-item"><span className="legend-dot be" /> Backend Routes</div>
-        <div className="legend-item"><span className="legend-dot schema" /> Schema Models</div>
-        <div className="legend-item"><span className="legend-dot defect" /> Findings / Issues</div>
+        <div className="legend-item"><span className="legend-dot fe" /> Frontend Layer</div>
+        <div className="legend-item"><span className="legend-dot be" /> Backend Services</div>
+        <div className="legend-item"><span className="legend-dot schema" /> Database Schema</div>
+        <div className="legend-item"><span className="legend-dot defect" /> Issues / Findings</div>
+        <div className="legend-item" title="Candidate change impact or inferred relationship">
+          <span style={{ display: 'inline-block', width: 14, height: 2, borderBottom: '2px dashed #94a3b8', marginRight: 5 }} />
+          Inferred Edge
+        </div>
       </div>
     </div>
   );

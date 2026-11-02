@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ArrowDown, ArrowRight, ArrowUpRight, Activity, AlertTriangle, Check, ChevronDown, Code2, GitBranch, GitPullRequest, LockKeyhole, Menu, ScanSearch, ShieldCheck, Sparkles, Workflow, X, Zap } from 'lucide-react';
+import { UserMenu } from './components/auth/UserMenu';
 
 type Props = { onLaunch: () => void };
 const previewTabs = [
@@ -25,7 +26,11 @@ export default function LandingPage({ onLaunch }: Props) {
         <a href="#privacy" onClick={() => setMenuOpen(false)}>Privacy</a>
         <a href="#faq" onClick={() => setMenuOpen(false)}>FAQ</a>
       </nav>
-      <div className="nav-actions"><button className="nav-text-button" onClick={onLaunch}>Open workspace <ArrowUpRight size={14}/></button><button className="nav-cta" onClick={onLaunch}>Try the demo <ArrowRight size={15}/></button></div>
+      <div className="nav-actions">
+        <UserMenu />
+        <button className="nav-text-button" onClick={onLaunch}>Open workspace <ArrowUpRight size={14}/></button>
+        <button className="nav-cta" onClick={onLaunch}>Try the demo <ArrowRight size={15}/></button>
+      </div>
       <button className="mobile-menu" onClick={() => setMenuOpen(v => !v)} aria-label={menuOpen ? 'Close menu' : 'Open menu'}>{menuOpen ? <X size={20}/> : <Menu size={20}/>}</button>
     </header>
 

@@ -60,11 +60,20 @@ export const CATEGORIES: Record<FindingCategory, CategoryMeta> = {
     badgeClass: 'badge-cat-build',
     accentColor: '#c084fc', // Purple/Violet
   },
+  database: {
+    id: 'database',
+    label: 'Database & Schema',
+    shortLabel: 'Database',
+    description: 'SQLAlchemy models, Alembic migrations, missing tables/columns, types, and foreign key integrity.',
+    badgeClass: 'badge-cat-database',
+    accentColor: '#f43f5e', // Rose/Coral
+  },
 };
 
 export const CATEGORY_ORDER: FindingCategory[] = [
   'frontend',
   'backend',
+  'database',
   'api',
   'configuration',
   'integration',
@@ -72,7 +81,7 @@ export const CATEGORY_ORDER: FindingCategory[] = [
 ];
 
 /**
- * Deterministically categorize a finding into one of the 6 core categories.
+ * Deterministically categorize a finding into one of the core categories.
  */
 export function getFindingCategory(finding: Finding): FindingCategory {
   const rid = (finding.rule_id || '').toUpperCase();
@@ -81,12 +90,14 @@ export function getFindingCategory(finding: Finding): FindingCategory {
   // 1. Rule ID prefixes
   if (rid.startsWith('FE')) return 'frontend';
   if (rid.startsWith('BE') || rid === 'API010') return 'backend';
+  if (rid.startsWith('DB')) return 'database';
   if (rid.startsWith('CFG')) return 'configuration';
   if (rid.startsWith('INT')) return 'integration';
   if (rid.startsWith('BLD') || rid.startsWith('DEP')) return 'build';
   if (rid.startsWith('API') || rid.startsWith('OAS')) return 'api';
 
   // 2. Category string heuristic fallback
+  if (cat.includes('database') || cat.includes('migration') || cat.includes('schema') || cat.includes('alembic')) return 'database';
   if (cat.includes('frontend') || cat.includes('import')) return 'frontend';
   if (cat.includes('backend') || cat.includes('route declaration')) return 'backend';
   if (cat.includes('config') || cat.includes('environment')) return 'configuration';
@@ -103,6 +114,7 @@ export function groupFindingsByCategory(findings: Finding[]): Record<FindingCate
   const groups: Record<FindingCategory, Finding[]> = {
     frontend: [],
     backend: [],
+    database: [],
     api: [],
     configuration: [],
     integration: [],
@@ -124,6 +136,7 @@ export function countFindingsByCategory(findings: Finding[]): Record<FindingCate
   const counts: Record<FindingCategory, number> = {
     frontend: 0,
     backend: 0,
+    database: 0,
     api: 0,
     configuration: 0,
     integration: 0,

@@ -646,4 +646,45 @@ def analyze_root_causes(
     for idx, cand in enumerate(sorted_candidates):
         cand.suggested_order = idx + 1
 
+    # -------------------------------------------------------------------------
+    # Symptom Grouping and Metadata Assignment (Phase 5.1 / P0.2)
+    # -------------------------------------------------------------------------
+    finding_map: dict[str, Finding] = {f.id: f for f in findings}
+
+    for cand in sorted_candidates:
+        # Check prefix drift cascading onto API001 missing route findings
+        if cand.id.startswith("rc_pfx_"):
+            pfx = getattr(cand, "shared_entity", None)
+            if pfx:
+                for f in findings:
+                    if f.rule_id == "API001" and not f.is_symptom and f.parent_root_cause_id is None:
+                        path = (f.details.get("path") or f.details.get("normalized_path") or "") if f.details else ""
+                        if path.startswith(pfx + "/") or path == pfx:
+                            f.is_symptom = True
+                            f.parent_root_cause_id = cand.id
+                            f.suppression_reason = f"Cascading missing route symptom caused by systemic API prefix drift '{pfx}'"
+                            if f.id not in cand.finding_ids:
+                                cand.finding_ids.append(f.id)
+
+        # Only group & suppress symptoms for CONFIRMED or high-confidence LIKELY root causes
+        if cand.state in ("CONFIRMED", "LIKELY"):
+            if not cand.finding_ids:
+                continue
+
+            primary_id = cand.finding_ids[0]
+            if primary_id in finding_map:
+                primary_f = finding_map[primary_id]
+                if primary_f.parent_root_cause_id is None:
+                    primary_f.parent_root_cause_id = cand.id
+                    primary_f.is_symptom = False
+
+            for fid in cand.finding_ids[1:]:
+                f = finding_map.get(fid)
+                if f and not f.is_symptom and f.parent_root_cause_id is None:
+                    f.is_symptom = True
+                    f.parent_root_cause_id = cand.id
+                    f.suppression_reason = (
+                        f"Dependent symptom grouped under {cand.state.lower()} root cause '{cand.title}'"
+                    )
+
     return relationships, sorted_candidates

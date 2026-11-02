@@ -569,4 +569,3 @@ def test_api_validate_github_invalid_url():
         "repo_url": "not-even-a-url"
     })
     assert res2.status_code == 400
-

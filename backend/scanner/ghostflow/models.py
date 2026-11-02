@@ -111,6 +111,9 @@ class Finding(BaseModel):
     details: dict[str, Any] | None = None
     node_ids: list[str] = Field(default_factory=list)
     edge_ids: list[str] = Field(default_factory=list)
+    is_symptom: bool = False
+    parent_root_cause_id: str | None = None
+    suppression_reason: str | None = None
 
 
 class GraphNode(BaseModel):
@@ -152,6 +155,7 @@ class ScanReport(BaseModel):
     timestamp: str | None = None
     root_causes: list[dict[str, Any]] = Field(default_factory=list)
     finding_relationships: list[dict[str, Any]] = Field(default_factory=list)
+    monorepo_structure: dict[str, Any] | None = None
 
 
 class ScanHistorySummary(BaseModel):
@@ -272,4 +276,3 @@ class RollbackResult(BaseModel):
     message: str
     file: str
     verification: VerificationReport | None = None
-

@@ -780,3 +780,37 @@ def test_rollback_rejects_invalid_or_traversal_backup_id(temp_project: Path):
     assert response.status_code == 400
     assert "Invalid backup ID format" in response.json()["detail"]
 
+
+def test_python_311_fstring_compatibility_no_backslashes_in_expressions():
+    """Verify that no file in backend/scanner contains backslashes inside f-string expressions.
+
+    Python 3.11 and earlier (pre-PEP 701) rejects backslashes inside f-string {...}
+    with 'SyntaxError: f-string expression part cannot include a backslash'.
+    """
+    import ast
+
+    scanner_root = Path(__file__).resolve().parent.parent / "backend" / "scanner"
+    py_files = list(scanner_root.glob("**/*.py"))
+    assert len(py_files) >= 10, "Expected to find scanner python files"
+
+    violations = []
+    for py_file in py_files:
+        src = py_file.read_text(encoding="utf-8")
+        tree = ast.parse(src, filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.JoinedStr):
+                for val in node.values:
+                    if isinstance(val, ast.FormattedValue):
+                        segment = ast.get_source_segment(src, val)
+                        if segment and ("\\" in segment):
+                            violations.append(f"{py_file.name}:{node.lineno} -> {segment}")
+
+    assert not violations, f"Found Python <= 3.11 incompatible f-string expressions: {violations}"
+
+
+def test_generate_diff_path_formatting():
+    """Verify _generate_diff outputs forward slashes in a/ and b/ headers on both Windows and POSIX."""
+    from ghostflow.repair import _generate_diff
+    diff = _generate_diff(["old"], ["new"], r"src\api\client.ts")
+    assert "--- a/src/api/client.ts" in diff
+    assert "+++ b/src/api/client.ts" in diff

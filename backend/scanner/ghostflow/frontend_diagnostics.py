@@ -34,6 +34,8 @@ from pathlib import Path
 from typing import Any
 
 from .models import Evidence, Finding
+from .monorepo import discover_monorepo
+from .tsconfig_resolver import get_resolver
 
 # ---------------------------------------------------------------------------
 # Exclusion helpers
@@ -219,17 +221,17 @@ def _is_inside_string(source: str, offset: int) -> bool:
 # 4. Dynamic import(`...`) or require(`...`) with static template string (no ${...})
 _STATIC_IMPORT_RE = re.compile(
     r"""(?:"""
-    r"""\b(?:import|export)\b(?:(?!import|export)[^;])*?\bfrom\s*['"](\.[^'"]+)['"]"""
-    r"""|^\s*import\s+['"](\.[^'"]+)['"]"""
-    r"""|\b(?:import|require)\s*\(\s*['"](\.[^'"]+)['"]\s*\)"""
-    r"""|\b(?:import|require)\s*\(\s*`(\.[^`$]+)`\s*\)"""
+    r"""\b(?:import|export)\b(?:(?!import|export)[^;])*?\bfrom\s*['"]([^'"]+)['"]"""
+    r"""|^\s*import\s+['"]([^'"]+)['"]"""
+    r"""|\b(?:import|require)\s*\(\s*['"]([^'"]+)['"]\s*\)"""
+    r"""|\b(?:import|require)\s*\(\s*`([^`$]+)`\s*\)"""
     r""")""",
     re.MULTILINE
 )
 
 
 def _extract_relative_imports(content: str) -> list[tuple[str, int, str]]:
-    """Extract relative import specifiers from source content.
+    """Extract import specifiers (relative and aliased) from source content.
 
     Returns list of (import_specifier, line_number, source_line_snippet).
     """
@@ -243,7 +245,7 @@ def _extract_relative_imports(content: str) -> list[tuple[str, int, str]]:
             continue
 
         spec = m.group(1) or m.group(2) or m.group(3) or m.group(4)
-        if not spec or not spec.startswith("."):
+        if not spec:
             continue
 
         # Calculate exact 1-based line number from match offset
@@ -257,8 +259,8 @@ def _extract_relative_imports(content: str) -> list[tuple[str, int, str]]:
 # Detailed import pattern matching named and default imports
 _DETAILED_IMPORT_RE = re.compile(
     r"""(?:"""
-    r"""import\s+(?:type\s+)?(?:(?P<default>[A-Za-z_$][A-Za-z0-9_$]*)\s*,?\s*)?(?:\{(?P<named>[^}]+)\})?\s*from\s*['"](?P<spec>\.[^'"]+)['"]"""
-    r"""|export\s*\{(?P<exported>[^}]+)\}\s*from\s*['"](?P<export_spec>\.[^'"]+)['"]"""
+    r"""import\s+(?:type\s+)?(?:(?P<default>[A-Za-z_$][A-Za-z0-9_$]*)\s*,?\s*)?(?:\{(?P<named>[^}]+)\})?\s*from\s*['"](?P<spec>[^'"]+)['"]"""
+    r"""|export\s*\{(?P<exported>[^}]+)\}\s*from\s*['"](?P<export_spec>[^'"]+)['"]"""
     r""")""",
     re.MULTILINE
 )
@@ -281,7 +283,7 @@ def _extract_detailed_imports(content: str) -> list[dict[str, Any]]:
             continue
 
         spec = m.group("spec") or m.group("export_spec")
-        if not spec or not spec.startswith("."):
+        if not spec:
             continue
 
         lineno = content.count("\n", 0, m.start()) + 1
@@ -534,14 +536,22 @@ def analyze_frontend_diagnostics(root: Path) -> list[Finding]:
     findings: list[Finding] = []
     seen_ids: set[str] = set()
 
-    # Discover frontend source directory (monorepo or standard layout)
-    frontend_root = root / "frontend" / "src"
-    if not frontend_root.exists():
-        frontend_root = root / "frontend"
-    if not frontend_root.exists():
-        frontend_root = root
+    # Discover frontend source directories (multi-root monorepo or standard layout)
+    mono = discover_monorepo(root)
+    importers: list[Path] = []
+    if mono.frontend_roots:
+        for fe_root in mono.frontend_roots:
+            importers.extend(_iter_frontend_files(fe_root))
+    else:
+        frontend_root = root / "frontend" / "src"
+        if not frontend_root.exists():
+            frontend_root = root / "frontend"
+        if not frontend_root.exists():
+            frontend_root = root
+        importers = _iter_frontend_files(frontend_root)
 
-    importers = _iter_frontend_files(frontend_root)
+    # De-duplicate importers
+    importers = list(dict.fromkeys(importers))
 
     for importer in importers:
         try:
@@ -552,7 +562,18 @@ def analyze_frontend_diagnostics(root: Path) -> list[Finding]:
         relative_imports = _extract_relative_imports(content)
 
         for import_spec, lineno, source_snippet in relative_imports:
-            status, detail = _resolve_relative_import(importer, import_spec, root)
+            if import_spec.startswith("."):
+                status, detail = _resolve_relative_import(importer, import_spec, root)
+            else:
+                resolver = get_resolver(importer, root)
+                res = resolver.resolve_specifier(import_spec, importer)
+                if res.status == "resolved" and res.target_path:
+                    status, detail = "resolved", str(res.target_path)
+                elif res.status == "unresolved_alias":
+                    status, detail = "unresolved_alias", res.alias_matched
+                else:
+                    # External package or not a path alias; skip
+                    continue
 
             if status == "resolved":
                 continue  # All good!
@@ -567,7 +588,21 @@ def analyze_frontend_diagnostics(root: Path) -> list[Finding]:
             seen_ids.add(fid)
 
             # Build finding based on resolution failure type
-            if status == "path_traversal":
+            if status == "unresolved_alias":
+                title = f"Unresolved path alias import '{import_spec}'"
+                severity = "high"
+                confidence = 0.90
+                alias_pattern = detail or import_spec
+                message = (
+                    f"The import '{import_spec}' in {importer.name} (line {lineno}) matches path alias "
+                    f"'{alias_pattern}' configured in tsconfig.json, but the target file could not be found on disk."
+                )
+                recommendation = (
+                    f"Ensure the target file exists for alias '{alias_pattern}', or update your tsconfig.json 'paths' configuration."
+                )
+                issue_type = "unresolved_alias"
+
+            elif status == "path_traversal":
                 title = f"Relative import '{import_spec}' traverses outside project"
                 severity = "high"
                 confidence = 0.95
@@ -662,7 +697,16 @@ def analyze_frontend_diagnostics(root: Path) -> list[Finding]:
         detailed_imports = _extract_detailed_imports(content)
         for imp in detailed_imports:
             spec = imp["spec"]
-            status, target_path_str = _resolve_relative_import(importer, spec, root)
+            if spec.startswith("."):
+                status, target_path_str = _resolve_relative_import(importer, spec, root)
+            else:
+                resolver = get_resolver(importer, root)
+                res = resolver.resolve_specifier(spec, importer)
+                if res.status == "resolved" and res.target_path:
+                    status, target_path_str = "resolved", str(res.target_path)
+                else:
+                    status, target_path_str = "not_resolved", None
+
             if status == "resolved" and target_path_str:
                 target_path = Path(target_path_str)
                 ext = target_path.suffix.lower()
@@ -741,4 +785,3 @@ def analyze_frontend_diagnostics(root: Path) -> list[Finding]:
                 ))
 
     return findings
-

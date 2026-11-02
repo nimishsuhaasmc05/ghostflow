@@ -498,4 +498,3 @@ test.describe('GhostFlow End-to-End Browser Workflows', () => {
     expect(reducedAnim.check.name).toBe('none');
   });
 });
-

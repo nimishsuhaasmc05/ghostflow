@@ -507,4 +507,3 @@ describe('Dashboard Component Automated Test Suite', () => {
     });
   });
 });
-

@@ -1,6 +1,6 @@
-# GhostFlow — Local-First API Contract Analyzer
+# GhostFlow v0.4.0 — Local-First API Contract, Database Schema & GitHub PR Intelligence Platform
 
-GhostFlow is an evidence-backed, local-first API contract analyzer and repair assistant for **React / TypeScript** frontends and **FastAPI / Express / Python** backends. It detects integration gaps, parameter mismatches, and schema drift statically before runtime, correlates findings into root-cause proposals, generates surgical diffs with automatic backups, supports multi-file atomic transactions, and enables secure remote repository scanning and optional OpenAPI cross-validation.
+GhostFlow is an evidence-backed, local-first API contract analyzer, database schema inspector, GitHub Pull Request quality gate, and safe repair assistant for **React / TypeScript** frontends and **FastAPI / Express / Python / SQLAlchemy** backends. It detects cross-layer integration gaps, parameter mismatches, database schema drift, and configuration discrepancies statically before runtime, discovers multi-root monorepos, resolves TypeScript path aliases, performs Git-aware change impact analysis, delivers an interactive 3D WebGL architecture visualization, and publishes in-place deduplicated PR diagnostic reports with zero execution of untrusted project code.
 
 ---
 
@@ -9,8 +9,8 @@ GhostFlow is an evidence-backed, local-first API contract analyzer and repair as
 ```
                                       +-----------------------------------+
                                       |     Vite + React Dashboard        |
-                                      |  (3D Orbit & 2D Graph, Triage,    |
-                                      |   Diff Inspector, Verification)   |
+                                      |  (Overview, Matrix, 2D Graph,     |
+                                      |   Change Impact, Verification)    |
                                       +-----------------+-----------------+
                                                         |  HTTP (Strictly Localhost)
                                                         v
@@ -23,9 +23,9 @@ GhostFlow is an evidence-backed, local-first API contract analyzer and repair as
                          |                              |                              |
                          v                              v                              v
              +----------------------+       +----------------------+       +----------------------+
-             |   Frontend Parser    |       |    Backend Parser    |       |   Remote Scanner     |
-             | TypeScript / Babel   |       | Python AST Extractor |       | Shallow Git Clone    |
-             | (Fetch, Axios, etc.) |       | (FastAPI, Express)   |       | Symlink Guard & Lims |
+             |   Frontend Parser    |       |    Backend Parser    |       |   Database Inspector |
+             | TypeScript / Babel   |       | Python AST Extractor |       | SQLAlchemy & Alembic |
+             | (Fetch, Axios, etc.) |       | (FastAPI, Express)   |       | Schema & Rev Graph   |
              +-----------+----------+       +-----------+----------+       +-----------+----------+
                          |                              |                              |
                          +------------------------------+------------------------------+
@@ -33,28 +33,28 @@ GhostFlow is an evidence-backed, local-first API contract analyzer and repair as
                                                         v
                                       +-----------------------------------+
                                       |   Cross-Layer Contract Analyzer   |
-                                      |  24 Rules Across 6 Categories     |
+                                      |  41 Rules Across 8 Categories     |
                                       +-----------------+-----------------+
                                                         |
                          +------------------------------+------------------------------+
                          |                              |                              |
                          v                              v                              v
              +----------------------+       +----------------------+       +----------------------+
-             |  Root-Cause Engine   |       |  Advisory & Repair   |       |  Transaction Engine  |
-             | Evidence Graph Nodes |       | Deterministic & AI   |       | Atomic File Staging, |
-             | Primary vs Derived   |       | Multi-File Proposals |       | Journal, & Rollback  |
+             |  Root-Cause Engine   |       |  Change Impact &     |       |  Transaction Engine  |
+             | Cascade Suppression  |       |  Independent Verify  |       | Atomic File Staging, |
+             | Primary vs Derived   |       | Git Diff Propagation |       | Journal, & Rollback  |
              +----------------------+       +----------------------+       +----------------------+
 ```
 
-### Supported Detection Rules (34 Rules Across 7 Categories)
+### Supported Detection Rules (41 Rules Across 8 Categories)
 
-GhostFlow implements **34 deterministic diagnostic rules** covering API contracts, OpenAPI cross-validation, environment configuration, build manifests, frontend/backend local imports, and cross-layer integration drift:
+GhostFlow implements **41 deterministic diagnostic rules** covering API contracts, OpenAPI cross-validation, backend diagnostics, frontend diagnostics, environment configuration, cross-layer integration drift, build manifests, and database schema alignment:
 
 #### 1. Core API Contract Rules (API001 – API012)
 | Rule ID | Severity | Description | Autofixable | Category |
 | :--- | :--- | :--- | :---: | :--- |
 | **API001** | High | No matching backend route for frontend API call | No (Diagnostic-only) | Missing Route |
-| **API002** | High | HTTP method mismatch (e.g. `GET` vs `POST`) | **Yes** | Method Mismatch |
+| **API002** | High | HTTP method mismatch (e.g. `GET` vs `POST`, `PATCH` vs `PUT`) | **Yes** | Method Mismatch |
 | **API003** | Medium | Path parameter name mismatch (e.g. `{userId}` vs `{user_id}`) | **Yes** | Path Parameter |
 | **API004** | High | Path parameter type mismatch (e.g. `string` vs `int`) | **Yes** | Path Parameter |
 | **API005** | High | Request payload missing required backend field | No (Diagnostic-only) | Schema Drift |
@@ -101,14 +101,24 @@ When an OpenAPI specification is provided or auto-detected, GhostFlow cross-vali
 - **BLD002**: Missing / undeclared dependency in requirements manifest.
 - **BLD003**: Circular or unused module dependency in project structure.
 
+#### 8. Database Schema Diagnostics (DB001 – DB007)
+Pure static analysis of SQLAlchemy Declarative models and Alembic migrations without executing project code:
+- **DB001**: Model table missing in Alembic migrations.
+- **DB002**: Model column missing in Alembic migration table.
+- **DB003**: Column type discrepancy between model definition and migration schema.
+- **DB004**: Column nullability or default value conflict.
+- **DB005**: Foreign key definition targets nonexistent table or column.
+- **DB006**: Foreign key column lacks an index in both model and migration.
+- **DB007**: Broken or orphaned Alembic migration revision chain.
+
 ---
 
 ### Strict Automatic Repair Allowlist
 
 To protect codebase integrity and prevent accidental code corruption, GhostFlow strictly separates diagnostic rules from automatic repair generation:
 - **Exact Allowlist**: `SAFE_AUTOFIX_RULES = frozenset({"API002", "API003", "API004"})`.
-- **Diagnostic-Only Rules**: All other 18 rules (`API001`, `API005`–`API010`, `OAS001`–`OAS006`, `CFG001`, `CFG002`, `FE001`, `BE001`, `INT001`) provide actionable human-readable explanations, evidence snippets, and recommendations, but **never generate automatic patches**.
-- **Enforced Boundary**: The backend repair endpoint (`POST /api/repair/apply`) rejects any proposal outside `SAFE_AUTOFIX_RULES` with `HTTP 400 Bad Request`.
+- **Diagnostic-Only Rules**: All other 38 rules (`API001`, `API005`–`API012`, `OAS001`–`OAS006`, `BE001`–`BE003`, `FE001`–`FE004`, `CFG001`–`CFG004`, `INT001`–`INT002`, `BLD001`–`BLD003`, `DB001`–`DB007`) provide actionable human-readable explanations, evidence snippets, and recommendations, but **never generate automatic patches**.
+- **Enforced Boundary**: The backend repair endpoint (`POST /api/repair/apply`) rejects any proposal outside `SAFE_AUTOFIX_RULES` with `HTTP 400 Bad Request`. Database schema changes require developer-authored migrations and are strictly excluded from automated patching.
 
 ---
 

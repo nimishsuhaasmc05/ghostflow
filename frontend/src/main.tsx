@@ -3,6 +3,9 @@ import { ArrowUpRight } from 'lucide-react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import LandingPage from './LandingPage';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { ThemeProvider } from './context/ThemeContext';
+import { AuthModal } from './components/auth/AuthModal';
 import './index.css';
 
 const BRAND_LETTERS = ['g', 'h', 'o', 's', 't', 'f', 'l', 'o', 'w'];
@@ -21,7 +24,12 @@ function IntroSplash() {
     };
   }, []);
 
-  if (typeof window !== 'undefined' && (window.location.hash === '#workspace' || window.location.search.includes('workspace=true'))) {
+  if (
+    typeof window !== 'undefined' &&
+    (window.location.hash === '#workspace' ||
+      window.location.search.includes('workspace=true') ||
+      window.location.search.includes('code='))
+  ) {
     return null;
   }
 
@@ -70,20 +78,71 @@ function IntroSplash() {
   );
 }
 
-function Root() {
+function AppContent() {
+  const { user } = useAuth();
   const [workspace, setWorkspace] = React.useState(() => {
-    return typeof window !== 'undefined' && (window.location.hash === '#workspace' || window.location.search.includes('workspace=true'));
+    return (
+      typeof window !== 'undefined' &&
+      (window.location.hash === '#workspace' ||
+        window.location.search.includes('workspace=true') ||
+        window.location.search.includes('code='))
+    );
   });
+
+  // Automatically transition to workspace upon successful authentication
+  React.useEffect(() => {
+    if (user && !workspace) {
+      setWorkspace(true);
+      if (typeof window !== 'undefined' && window.location.hash !== '#workspace') {
+        window.location.hash = '#workspace';
+      }
+    }
+  }, [user, workspace]);
+
+  React.useEffect(() => {
+    const onHashChange = () => {
+      if (typeof window !== 'undefined' && window.location.hash === '#workspace') {
+        setWorkspace(true);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const handleLaunch = () => {
+    setWorkspace(true);
+    if (typeof window !== 'undefined') {
+      window.location.hash = '#workspace';
+    }
+  };
+
+  const handleBack = () => {
+    setWorkspace(false);
+    if (typeof window !== 'undefined' && window.location.hash === '#workspace') {
+      window.location.hash = '';
+    }
+  };
 
   return (
     <>
       <IntroSplash />
+      <AuthModal />
       {workspace ? (
-        <App onBack={() => setWorkspace(false)} />
+        <App onBack={handleBack} />
       ) : (
-        <LandingPage onLaunch={() => setWorkspace(true)} />
+        <LandingPage onLaunch={handleLaunch} />
       )}
     </>
+  );
+}
+
+function Root() {
+  return (
+    <ThemeProvider>
+      <AuthProvider>
+        <AppContent />
+      </AuthProvider>
+    </ThemeProvider>
   );
 }
 

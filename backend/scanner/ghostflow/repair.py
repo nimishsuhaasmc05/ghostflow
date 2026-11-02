@@ -30,7 +30,7 @@ def validate_safe_path(
     allowed_roots: list[Path] | None = None,
 ) -> Path:
     """Validate that target_path is strictly within base_root and allowed_roots.
-    
+
     Prevents path traversal ('..'), absolute path escapes, and symlink escapes.
     """
     raw_str = str(target_path)
@@ -287,12 +287,13 @@ def explain_finding(finding: Finding, root_path: Path | None = None) -> RepairEx
 
 def _generate_diff(file_lines: list[str], new_lines: list[str], rel_file: str) -> str:
     """Generate git-compatible unified diff."""
+    norm_path = rel_file.replace("\\", "/")
     diff = list(
         difflib.unified_diff(
             file_lines,
             new_lines,
-            fromfile=f"a/{rel_file.replace('\\', '/')}",
-            tofile=f"b/{rel_file.replace('\\', '/')}",
+            fromfile=f"a/{norm_path}",
+            tofile=f"b/{norm_path}",
             lineterm="",
         )
     )

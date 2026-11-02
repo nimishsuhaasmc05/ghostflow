@@ -8,6 +8,17 @@ _scanner_pkg = Path(__file__).resolve().parent.parent / "scanner"
 if _scanner_pkg.is_dir() and str(_scanner_pkg) not in sys.path:
     sys.path.insert(0, str(_scanner_pkg))
 
+# Load environment configuration (.env) from project root if present
+try:
+    from dotenv import load_dotenv
+    _env_path = Path(__file__).resolve().parent.parent.parent / ".env"
+    if _env_path.is_file():
+        load_dotenv(_env_path)
+    else:
+        load_dotenv()
+except ImportError:
+    pass
+
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -37,6 +48,10 @@ from ghostflow.service import (
     scan_remote_github_repository,
     ConcurrencyLimitError,
     get_remote_resource_limits,
+    analyze_change_impact,
+    ChangeImpactReport,
+    verify_scan_transition,
+    IndependentVerificationReport,
 )
 from dataclasses import asdict
 from ghostflow.repair_models import (
@@ -88,9 +103,27 @@ app.add_middleware(
         "http://127.0.0.1:4173",
     ],
     allow_credentials=False,
-    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
+
+from ghostflow.auth import (
+    auth_router,
+    validate_cloud_auth_configuration,
+)
+from ghostflow.cloud import (
+    cloud_projects_router,
+    cloud_scans_router,
+    cloud_comparisons_router,
+)
+app.include_router(auth_router)
+app.include_router(cloud_projects_router)
+app.include_router(cloud_scans_router)
+app.include_router(cloud_comparisons_router)
+
+# Perform startup validation of cloud authentication fail-closed posture
+for _auth_diag in validate_cloud_auth_configuration():
+    print(f"[GhostFlow Auth Diagnostic] {_auth_diag}", file=sys.stderr)
 
 
 def _verify_allowed_project(project_path: str) -> tuple[Path, list[Path]]:
@@ -155,6 +188,17 @@ GITHUB_REPO_RE = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9
 @app.get("/api/health")
 def health():
     return {"status": "ok", "service": "ghostflow-local-scanner"}
+
+
+@app.get("/api/database/health")
+def database_health():
+    """Safe database health check endpoint.
+
+    Verifies active database connection (PostgreSQL via DATABASE_URL or SQLite).
+    Guarantees zero password exposure and modifies no tables.
+    """
+    from ghostflow.database import check_database_health
+    return check_database_health()
 
 
 @app.get("/api/projects/sample-list", response_model=list[SampleProject])
@@ -489,7 +533,8 @@ def generate_proposal_endpoint(request: GenerateProposalRequest):
     try:
         # Run scan on project to obtain fresh findings and root causes
         scan_result = scan_project(target, allowed_roots=allowed_roots)
-        findings = scan_result.findings if hasattr(scan_result, "findings") else scan_result.get("findings", [])
+        raw_findings = scan_result.findings if hasattr(scan_result, "findings") else scan_result.get("findings", [])
+        findings = [Finding(**f) if isinstance(f, dict) else f for f in raw_findings]
         root_causes = scan_result.root_causes if hasattr(scan_result, "root_causes") else scan_result.get("root_causes", [])
 
         proposal = generate_deterministic_proposal(
@@ -527,7 +572,8 @@ def generate_ai_advisory_endpoint(request: GenerateProposalRequest):
     target, allowed_roots = _verify_allowed_project(request.project_path)
     try:
         scan_result = scan_project(target, allowed_roots=allowed_roots)
-        findings = scan_result.findings if hasattr(scan_result, "findings") else scan_result.get("findings", [])
+        raw_findings = scan_result.findings if hasattr(scan_result, "findings") else scan_result.get("findings", [])
+        findings = [Finding(**f) if isinstance(f, dict) else f for f in raw_findings]
         root_causes = scan_result.root_causes if hasattr(scan_result, "root_causes") else scan_result.get("root_causes", [])
 
         proposal = generate_ai_advisory_proposal(
@@ -711,3 +757,80 @@ def rollback_transaction_endpoint(transaction_id: str, request: ProposalActionRe
         raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Rollback failed: {exc}") from exc
+
+
+class ChangeImpactRequest(BaseModel):
+    project_path: str = Field(min_length=1, max_length=1000)
+    base_ref: str | None = None
+
+
+class VerificationRequest(BaseModel):
+    project_path: str = Field(min_length=1, max_length=1000)
+    before_scan_id: str | None = None
+    after_scan_id: str | None = None
+    before_findings: list[Finding | dict] | None = None
+    after_findings: list[Finding | dict] | None = None
+
+
+@app.post("/api/impact", response_model=ChangeImpactReport)
+def change_impact_endpoint(request: ChangeImpactRequest):
+    """Analyze change impact using Git status/diff and static project structure.
+
+    Identifies candidate affected routes, calls, models, tests, and contract risks.
+    Candidate risks are marked as potential impact, NEVER confirmed defects.
+    """
+    target, allowed_roots = _verify_allowed_project(request.project_path)
+    try:
+        from ghostflow.frontend import extract_frontend_models, extract_frontend_calls
+        from ghostflow.backend import extract_backend_models, extract_backend_routes
+
+        fe_models = extract_frontend_models(target)
+        be_models = extract_backend_models(target)
+        all_models = {**fe_models, **be_models}
+        calls = extract_frontend_calls(target, fe_models)
+        routes = extract_backend_routes(target, be_models)
+
+        return analyze_change_impact(
+            root=target,
+            base_ref=request.base_ref,
+            calls=calls,
+            routes=routes,
+            models=all_models,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Change impact analysis failed: {exc}") from exc
+
+
+@app.post("/api/verify", response_model=IndependentVerificationReport)
+def verify_endpoint(request: VerificationRequest):
+    """Independently verify defect resolutions and regressions between scans.
+
+    Zero trust in external LLM claims. Distinguishes verified resolution from possible resolution.
+    Strictly read-only; never triggers auto-repairs.
+    """
+    target, allowed_roots = _verify_allowed_project(request.project_path)
+    before_list = request.before_findings
+    after_list = request.after_findings
+
+    if request.before_scan_id and not before_list:
+        scan_a = get_scan(request.before_scan_id)
+        if not scan_a:
+            raise HTTPException(status_code=404, detail=f"Before scan '{request.before_scan_id}' not found.")
+        before_list = scan_a.findings
+
+    if request.after_scan_id and not after_list:
+        scan_b = get_scan(request.after_scan_id)
+        if not scan_b:
+            raise HTTPException(status_code=404, detail=f"After scan '{request.after_scan_id}' not found.")
+        after_list = scan_b.findings
+
+    if before_list is None:
+        before_list = []
+    if after_list is None:
+        scan_res = scan_project(target, allowed_roots=allowed_roots)
+        after_list = scan_res.get("findings", []) if isinstance(scan_res, dict) else getattr(scan_res, "findings", [])
+
+    try:
+        return verify_scan_transition(before_list, after_list)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Verification failed: {exc}") from exc

@@ -48,9 +48,43 @@ from .root_cause_models import (
     RelationshipState,
     RelationshipType,
 )
+from .db_diagnostics import analyze_database_diagnostics
+from .change_impact import (
+    analyze_change_impact,
+    ChangeImpactReport,
+    ChangedFile,
+    AffectedRoute,
+    AffectedCall,
+    ContractRisk,
+)
+from .verification import (
+    verify_scan_transition,
+    IndependentVerificationReport,
+    CategorizedFinding,
+)
+from .pr_intelligence import (
+    analyze_pull_request,
+    QualityGateConfig,
+    PRAnalysisResult,
+)
+from .pr_report import (
+    generate_pr_markdown_report,
+    MARKER_TAG,
+)
+from .pr_commenter import (
+    post_or_update_pr_comment,
+    find_existing_ghostflow_comment,
+)
 
 __all__ = [
     "scan_project",
+    "analyze_pull_request",
+    "QualityGateConfig",
+    "PRAnalysisResult",
+    "generate_pr_markdown_report",
+    "post_or_update_pr_comment",
+    "find_existing_ghostflow_comment",
+    "MARKER_TAG",
     "analyze_root_causes",
     "RootCauseCandidate",
     "FindingRelationship",
@@ -90,6 +124,14 @@ __all__ = [
     "get_max_single_file_bytes",
     "get_max_file_count",
     "get_max_concurrent_scans",
+    "analyze_database_diagnostics",
+    "analyze_change_impact",
+    "ChangeImpactReport",
+    "ChangedFile",
+    "AffectedRoute",
+    "AffectedCall",
+    "ContractRisk",
+    "verify_scan_transition",
+    "IndependentVerificationReport",
+    "CategorizedFinding",
 ]
-
-

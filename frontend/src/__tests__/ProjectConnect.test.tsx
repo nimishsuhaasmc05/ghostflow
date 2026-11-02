@@ -196,4 +196,3 @@ describe('ProjectConnect Component', () => {
     expect(mockOnClose).toHaveBeenCalled();
   });
 });
-

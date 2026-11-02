@@ -25,6 +25,8 @@ playwright-report/
 *.sqlite
 *.sqlite3
 .ghostflow/
+scratch/
+
 
 # Environment files
 .env

@@ -40,6 +40,9 @@ export type Finding = {
   details?: Record<string, unknown>;
   node_ids?: string[];
   edge_ids?: string[];
+  is_symptom?: boolean;
+  parent_root_cause_id?: string | null;
+  suppression_reason?: string | null;
 };
 
 export type NodeType = 'frontend_call' | 'backend_route' | 'schema_model' | 'finding' | 'root_cause' | 'component_file';
@@ -107,6 +110,7 @@ export type GraphEdge = {
   type: EdgeType;
   label?: string;
   is_mismatch: boolean;
+  is_inferred?: boolean;
   metadata?: Record<string, unknown>;
 };
 
@@ -134,6 +138,7 @@ export type ScanReport = {
   owner?: string;
   repo?: string;
   clone_duration_seconds?: number;
+  monorepo_structure?: Record<string, unknown>;
 };
 
 export type ScanHistorySummary = {
@@ -178,7 +183,7 @@ export type PatchProposal = {
   content_hash: string;
   diff: string;
   backup_id?: string | null;
-};
+}
 
 export type RepairExplanation = {
   finding_id: string;
@@ -262,7 +267,8 @@ export type FindingCategory =
   | 'api'
   | 'configuration'
   | 'integration'
-  | 'build';
+  | 'build'
+  | 'database';
 
 export type GitHubValidateResponse = {
   valid: boolean;
@@ -361,4 +367,82 @@ export interface ProposalExecutionResult {
   verification?: ProposalVerificationResult | null;
   error_message?: string | null;
   backup_id?: string | null;
+}
+
+export interface ChangedFile {
+  path: string;
+  status: 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked';
+  old_path?: string | null;
+  role: 'frontend' | 'backend' | 'database' | 'config' | 'test' | 'docs' | 'other';
+}
+
+export interface AffectedRoute {
+  method: string;
+  path: string;
+  file: string;
+  line: number;
+  change_type: 'direct' | 'indirect';
+}
+
+export interface AffectedCall {
+  method: string;
+  path: string;
+  file: string;
+  line: number;
+  change_type: 'direct' | 'downstream';
+}
+
+export interface ContractRisk {
+  title: string;
+  risk_level: 'high' | 'medium' | 'low';
+  potential_impact: string;
+  uncertainty_note: string;
+  affected_endpoints: string[];
+  files: string[];
+}
+
+export interface ChangeImpactReport {
+  git_available: boolean;
+  is_git_repo: boolean;
+  branch?: string | null;
+  base_ref?: string | null;
+  changed_files: ChangedFile[];
+  affected_routes: AffectedRoute[];
+  affected_calls: AffectedCall[];
+  affected_models: string[];
+  broken_contract_risks: ContractRisk[];
+  suggested_tests: string[];
+  risk_level: 'high' | 'medium' | 'low';
+  risk_summary: string;
+  uncertainty_note: string;
+}
+
+export interface CategorizedFinding {
+  finding_id: string;
+  rule_id: string;
+  title: string;
+  severity: 'high' | 'medium' | 'low';
+  verification_status: 'verified_resolved' | 'possibly_resolved' | 'still_present' | 'newly_introduced' | 'not_verified';
+  verification_note: string;
+  file: string;
+  line: number;
+}
+
+export interface IndependentVerificationReport {
+  verdict: 'improved' | 'regressed' | 'unchanged' | 'mixed';
+  summary: string;
+  risk_delta: number;
+  before_severity: SeverityBreakdown;
+  after_severity: SeverityBreakdown;
+  verified_resolved: CategorizedFinding[];
+  possibly_resolved: CategorizedFinding[];
+  still_present: CategorizedFinding[];
+  newly_introduced: CategorizedFinding[];
+  not_verified: CategorizedFinding[];
+  resolved_finding_ids: string[];
+  unchanged_finding_ids: string[];
+  still_existing_finding_ids: string[];
+  introduced_finding_ids: string[];
+  previous_findings_count: number;
+  new_findings_count: number;
 }

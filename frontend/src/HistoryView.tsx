@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Cloud,
   FolderSearch,
   GitCompare,
   History,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 import { compareScanHistory } from './api';
 import type { Finding, ScanComparisonResult, ScanHistorySummary } from './types';
+import { HealthTimeline } from './components/HealthTimeline';
 
 export interface HistoryViewProps {
   historyList: ScanHistorySummary[];
@@ -27,6 +29,7 @@ export interface HistoryViewProps {
   setDeleteConfirmId: (id: string | null) => void;
   onRunDemo: () => void;
   onCompareScans?: (olderId: string, newerId: string) => Promise<ScanComparisonResult>;
+  onSwitchToCloud?: () => void;
 }
 
 export function HistoryView({
@@ -40,8 +43,10 @@ export function HistoryView({
   setDeleteConfirmId,
   onRunDemo,
   onCompareScans,
+  onSwitchToCloud,
 }: HistoryViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
+  const [storageFilter, setStorageFilter] = useState<'local' | 'cloud'>('local');
 
   // Comparison State
   const [olderScanId, setOlderScanId] = useState<string>(
@@ -377,6 +382,16 @@ export function HistoryView({
         </button>
       </div>
 
+      {/* Project Health Timeline */}
+      <HealthTimeline
+        historyList={filtered}
+        onSelectScan={onOpenScan}
+        onCompareScans={(older, newer) => {
+          setOlderScanId(older);
+          setNewerScanId(newer);
+        }}
+      />
+
       {/* Comparison Selector Bar */}
       {historyList.length >= 2 && (
         <div className="comparison-bar" data-testid="comparison-selector-bar">
@@ -432,6 +447,30 @@ export function HistoryView({
           </div>
         </div>
       )}
+
+      <div className="history-storage-tabs">
+        <button
+          type="button"
+          className={`history-tab-btn ${storageFilter === 'local' ? 'active' : ''}`}
+          onClick={() => setStorageFilter('local')}
+        >
+          <FolderSearch size={14} /> Local Scans (Offline SQLite)
+          <span className="history-count-badge">{historyList.length}</span>
+        </button>
+        <button
+          type="button"
+          className={`history-tab-btn ${storageFilter === 'cloud' ? 'active' : ''}`}
+          onClick={() => {
+            if (onSwitchToCloud) {
+              onSwitchToCloud();
+            } else {
+              setStorageFilter('cloud');
+            }
+          }}
+        >
+          <Cloud size={14} /> Cloud Workspace Scans (PostgreSQL)
+        </button>
+      </div>
 
       <div className="history-search">
         <input
@@ -528,6 +567,7 @@ export function HistoryView({
                     <span className="history-timestamp">
                       <Clock size={13} /> {dateStr}
                     </span>
+                    <span className="badge-local-storage">SQLite Local Storage</span>
                     <span className="history-id">{item.scan_id}</span>
                   </div>
 
