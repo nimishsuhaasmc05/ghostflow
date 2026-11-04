@@ -94,15 +94,33 @@ from ghostflow.transaction import (
 )
 
 app = FastAPI(title="GhostFlow Local Scanner", version="0.1.0", description="Local-first frontend/backend API contract analysis")
+
+# Explicit base allowed origins for frontend development and standard preview
+_DEFAULT_ALLOWED_ORIGINS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:4173",
+    "http://127.0.0.1:4173",
+]
+_env_origins = [o.strip() for o in os.environ.get("GHOSTFLOW_ALLOWED_ORIGINS", "").split(",") if o.strip()]
+_is_production = os.environ.get("GHOSTFLOW_ENV", "").lower() in ("production", "prod")
+
+if _is_production:
+    # In production cloud deployments, enforce an explicit separately controlled allowlist.
+    # Dynamic loopback regex is disabled to prevent accidental loopback cross-origin access in cloud environments.
+    _allowed_origins = _env_origins if _env_origins else _DEFAULT_ALLOWED_ORIGINS
+    _loopback_regex = None
+else:
+    # In local development and developer preview environments, allow standard dev origins plus
+    # tightly controlled loopback preview regex (strictly localhost/127.0.0.1 on any port).
+    _allowed_origins = list(dict.fromkeys(_DEFAULT_ALLOWED_ORIGINS + _env_origins))
+    _loopback_regex = r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://localhost:4173",
-        "http://127.0.0.1:4173",
-    ],
-    allow_credentials=False,
+    allow_origins=_allowed_origins,
+    allow_origin_regex=_loopback_regex,
+    allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )

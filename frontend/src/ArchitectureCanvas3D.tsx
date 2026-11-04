@@ -66,8 +66,8 @@ export function ArchitectureCanvas3D({
 
     // 1. Scene & Camera
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x06080a); // Deep obsidian
-    scene.fog = new THREE.FogExp2(0x06080a, 0.0035);
+    scene.background = new THREE.Color(0x050811); // Midnight navy / near-black
+    scene.fog = new THREE.FogExp2(0x050811, 0.0035);
 
     const camera = new THREE.PerspectiveCamera(45, width / Math.max(height, 1), 1, 1000);
     camera.position.set(0, 40, 180);

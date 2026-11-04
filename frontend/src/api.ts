@@ -16,7 +16,10 @@ import type {
   ScanReport,
 } from './types';
 
-export const API_BASE = import.meta.env.VITE_GHOSTFLOW_API ?? 'http://127.0.0.1:8000';
+export const API_BASE =
+  (typeof window !== 'undefined' && (window as any).__GHOSTFLOW_API_BASE__) ||
+  import.meta.env.VITE_GHOSTFLOW_API ||
+  'http://127.0.0.1:8000';
 export const DEFAULT_TIMEOUT_MS = 30000;
 export const HEALTH_TIMEOUT_MS = 5000;
 

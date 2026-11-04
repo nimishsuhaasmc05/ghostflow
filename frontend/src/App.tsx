@@ -53,7 +53,6 @@ import { CloudWorkspace } from './cloud/CloudWorkspace';
 import { UserMenu } from './components/auth/UserMenu';
 import { ChangeImpactView } from './components/ChangeImpactView';
 import { VerificationView } from './components/VerificationView';
-import { ThemeSelector } from './components/ThemeSelector';
 import { ReleaseScorecard } from './components/ReleaseScorecard';
 import { ShareableReportModal } from './components/ShareableReportModal';
 import {
@@ -750,16 +749,13 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
             Workspace <span>/</span> <b>{viewMode === 'cloud' ? 'Cloud Workspace' : viewMode === 'history' ? 'Scan History' : viewMode === 'graph' ? 'Root-Cause Graph' : viewMode === 'list' ? 'API Contracts' : viewMode === 'impact' ? 'Change Impact' : viewMode === 'verify' ? 'Independent Verification' : 'Overview'}</b>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <ThemeSelector />
-
             <button
               type="button"
               className="btn-scorecard-action"
               onClick={() => setShowScorecardModal(true)}
               title="View Release Readiness Scorecard"
-              style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 10px', borderRadius: 6, background: '#131b26', border: '1px solid #263345', color: '#e2e8f0', fontSize: '0.78rem', cursor: 'pointer' }}
             >
-              <ShieldCheck size={13} style={{ color: '#4ade80' }} />
+              <ShieldCheck size={13} style={{ color: 'var(--accent-lime)' }} />
               <span>Scorecard</span>
             </button>
 
@@ -768,9 +764,8 @@ export function Dashboard({ onBack }: { onBack: () => void }) {
               className="btn-share-action"
               onClick={() => setShowShareModal(true)}
               title="Export & Share Diagnostic Report"
-              style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 10px', borderRadius: 6, background: '#131b26', border: '1px solid #263345', color: '#e2e8f0', fontSize: '0.78rem', cursor: 'pointer' }}
             >
-              <Sparkles size={13} style={{ color: '#00f0ff' }} />
+              <Sparkles size={13} style={{ color: 'var(--accent-blue)' }} />
               <span>Share Report</span>
             </button>
 

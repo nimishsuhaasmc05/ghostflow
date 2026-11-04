@@ -19,6 +19,9 @@ dist/
 # Playwright & test reports
 test-results/
 playwright-report/
+coverage/
+.coverage
+*.log
 
 # SQLite databases & backups
 *.db
@@ -26,6 +29,7 @@ playwright-report/
 *.sqlite3
 .ghostflow/
 scratch/
+fixtures/disposable*
 
 
 # Environment files

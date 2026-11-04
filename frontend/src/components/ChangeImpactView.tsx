@@ -54,14 +54,14 @@ export function ChangeImpactView({ projectPath }: ChangeImpactViewProps) {
         </div>
 
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-          <div style={{ display: 'flex', alignItems: 'center', background: '#0f172a', border: '1px solid #334155', borderRadius: 6, padding: '4px 10px' }}>
-            <GitCommit size={14} style={{ color: '#94a3b8', marginRight: 6 }} />
+          <div className="impact-input-wrap" style={{ display: 'flex', alignItems: 'center', background: 'var(--bg-card, #0f172a)', border: '1px solid var(--border-color, #334155)', borderRadius: 6, padding: '4px 10px' }}>
+            <GitCommit size={14} style={{ color: 'var(--text-muted, #94a3b8)', marginRight: 6 }} />
             <input
               type="text"
               placeholder="Base branch / ref (optional)"
               value={baseRef}
               onChange={(e) => setBaseRef(e.target.value)}
-              style={{ background: 'transparent', border: 'none', color: '#f8fafc', fontSize: '0.85rem', outline: 'none', width: 170 }}
+              style={{ background: 'transparent', border: 'none', color: 'var(--text-primary, #f8fafc)', fontSize: '0.85rem', outline: 'none', width: 170 }}
             />
           </div>
           <button
@@ -141,9 +141,9 @@ export function ChangeImpactView({ projectPath }: ChangeImpactViewProps) {
               </h3>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 {report.broken_contract_risks.map((risk, idx) => (
-                  <div key={idx} style={{ background: '#0b1320', border: '1px solid #1e293b', borderRadius: 8, padding: 16 }}>
+                  <div key={idx} className="impact-risk-card" style={{ background: 'var(--bg-card, #0b1320)', border: '1px solid var(--border-color, #1e293b)', borderRadius: 8, padding: 16 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                      <b style={{ fontSize: '0.95rem', color: '#f1f5f9' }}>{risk.title}</b>
+                      <b style={{ fontSize: '0.95rem', color: 'var(--text-primary, #f1f5f9)' }}>{risk.title}</b>
                       <span style={{
                         padding: '2px 8px',
                         borderRadius: 4,
@@ -157,15 +157,15 @@ export function ChangeImpactView({ projectPath }: ChangeImpactViewProps) {
                         {risk.risk_level} RISK
                       </span>
                     </div>
-                    <p style={{ margin: '0 0 10px 0', color: '#cbd5e1', fontSize: '0.86rem' }}>{risk.potential_impact}</p>
-                    <div style={{ background: 'rgba(15, 23, 42, 0.7)', borderRadius: 6, padding: '8px 12px', fontSize: '0.8rem', color: '#94a3b8', fontStyle: 'italic', marginBottom: 10 }}>
+                    <p style={{ margin: '0 0 10px 0', color: 'var(--text-secondary, #cbd5e1)', fontSize: '0.86rem' }}>{risk.potential_impact}</p>
+                    <div style={{ background: 'rgba(56, 189, 248, 0.08)', borderRadius: 6, padding: '8px 12px', fontSize: '0.8rem', color: 'var(--text-muted, #94a3b8)', fontStyle: 'italic', marginBottom: 10 }}>
                       ℹ️ {risk.uncertainty_note}
                     </div>
                     {risk.affected_endpoints.length > 0 && (
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                        <span style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 600 }}>AFFECTED ENDPOINTS:</span>
+                        <span style={{ fontSize: '0.75rem', color: 'var(--text-muted, #64748b)', fontWeight: 600 }}>AFFECTED ENDPOINTS:</span>
                         {risk.affected_endpoints.map((ep, i) => (
-                          <code key={i} style={{ background: '#1e293b', color: '#38bdf8', padding: '2px 6px', borderRadius: 4, fontSize: '0.75rem' }}>
+                          <code key={i} style={{ background: 'var(--code-bg, #1e293b)', color: '#0284c7', padding: '2px 6px', borderRadius: 4, fontSize: '0.75rem' }}>
                             {ep}
                           </code>
                         ))}
@@ -183,14 +183,14 @@ export function ChangeImpactView({ projectPath }: ChangeImpactViewProps) {
               <FileCode size={18} style={{ color: '#00f0ff' }} /> Changed Files ({report.changed_files.length})
             </h3>
             {report.changed_files.length === 0 ? (
-              <div style={{ color: '#64748b', fontSize: '0.9rem', fontStyle: 'italic', padding: '12px 0' }}>
+              <div style={{ color: 'var(--text-muted, #64748b)', fontSize: '0.9rem', fontStyle: 'italic', padding: '12px 0' }}>
                 No modified or uncommitted files detected in working directory.
               </div>
             ) : (
-              <div style={{ background: '#0b1320', border: '1px solid #1e293b', borderRadius: 8, overflow: 'hidden' }}>
+              <div className="impact-table-wrap" style={{ background: 'var(--bg-card, #0b1320)', border: '1px solid var(--border-color, #1e293b)', borderRadius: 8, overflow: 'hidden' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.85rem' }}>
                   <thead>
-                    <tr style={{ background: '#0f172a', borderBottom: '1px solid #1e293b', color: '#94a3b8' }}>
+                    <tr style={{ background: 'var(--bg-secondary, #0f172a)', borderBottom: '1px solid var(--border-color, #1e293b)', color: 'var(--text-muted, #94a3b8)' }}>
                       <th style={{ padding: '10px 14px' }}>Status</th>
                       <th style={{ padding: '10px 14px' }}>Path</th>
                       <th style={{ padding: '10px 14px' }}>Role</th>
@@ -198,7 +198,7 @@ export function ChangeImpactView({ projectPath }: ChangeImpactViewProps) {
                   </thead>
                   <tbody>
                     {report.changed_files.map((cf, idx) => (
-                      <tr key={idx} style={{ borderBottom: '1px solid #1e293b' }}>
+                      <tr key={idx} style={{ borderBottom: '1px solid var(--border-color, #1e293b)' }}>
                         <td style={{ padding: '10px 14px', width: 110 }}>
                           <span style={{
                             padding: '2px 8px',
