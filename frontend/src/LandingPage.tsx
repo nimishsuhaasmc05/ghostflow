@@ -352,19 +352,6 @@ export default function LandingPage({ onLaunch }: Props) {
       heroTimer = setTimeout(triggerHero, 150);
     }
 
-    // Reset hero when replaying intro
-    const onReplayIntro = () => {
-      const heroEl = document.querySelector('.landing-hero');
-      if (heroEl) {
-        heroEl.classList.remove('in-view', 'revealed');
-      }
-      const handleReplayDone = () => {
-        setTimeout(triggerHero, 120);
-      };
-      window.addEventListener('intro-complete', handleReplayDone, { once: true });
-    };
-    window.addEventListener('replay-intro', onReplayIntro);
-
     const observer = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
@@ -387,7 +374,6 @@ export default function LandingPage({ onLaunch }: Props) {
     return () => {
       if (heroTimer) clearTimeout(heroTimer);
       if (onIntroComplete) window.removeEventListener('intro-complete', onIntroComplete);
-      window.removeEventListener('replay-intro', onReplayIntro);
       observer.disconnect();
     };
   }, []);
@@ -411,15 +397,6 @@ export default function LandingPage({ onLaunch }: Props) {
         </nav>
         <div className="nav-actions">
           <UserMenu />
-          <button
-            type="button"
-            className="replay-intro-btn"
-            onClick={() => window.dispatchEvent(new CustomEvent('replay-intro'))}
-            title="Replay Intro Animation"
-          >
-            <Sparkles size={13} />
-            <span>Replay Intro</span>
-          </button>
           <button className="nav-cta" onClick={onLaunch}>
             Explore GhostFlow <ArrowRight size={15} />
           </button>
@@ -967,13 +944,6 @@ export default function LandingPage({ onLaunch }: Props) {
               <button className="primary-cta" onClick={onLaunch}>
                 Explore GhostFlow Workspace <ArrowRight size={16} />
               </button>
-              <button
-                type="button"
-                className="secondary-cta"
-                onClick={() => window.dispatchEvent(new CustomEvent('replay-intro'))}
-              >
-                <Sparkles size={14} /> Replay 3D Intro
-              </button>
             </div>
             <div className="cta-trust">
               <span><ShieldCheck size={14} /> 100% Local-first</span>
@@ -1004,16 +974,6 @@ export default function LandingPage({ onLaunch }: Props) {
             <h5>Reliability</h5>
             <a href="#privacy">Privacy & Security</a>
             <a href="#faq">FAQ</a>
-            <button
-              type="button"
-              className="footer-replay-link"
-              onClick={() => {
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-                window.dispatchEvent(new CustomEvent('replay-intro'));
-              }}
-            >
-              Replay Startup Animation
-            </button>
           </div>
         </div>
         <div className="footer-bottom">
