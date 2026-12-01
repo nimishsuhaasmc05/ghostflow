@@ -322,6 +322,8 @@ def _enforce_resource_limits(
     total_files = 0
 
     for dirpath, _, filenames in os.walk(root, followlinks=False):
+        rel_parts = Path(dirpath).relative_to(root).parts
+        is_git_internal = ".git" in rel_parts
         for f in filenames:
             total_files += 1
             if total_files > limit_files:
@@ -337,7 +339,7 @@ def _enforce_resource_limits(
             except Exception:
                 pass
 
-            if file_size > limit_single_file:
+            if not is_git_internal and file_size > limit_single_file:
                 max_mb = limit_single_file // (1024 * 1024)
                 raise ValueError(
                     f"Repository contains file '{f}' exceeding the {max_mb} MB single-file limit."

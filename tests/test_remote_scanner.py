@@ -152,6 +152,25 @@ def test_enforce_resource_limits_single_file_exceeded(tmp_path: Path):
         _enforce_resource_limits(repo_dir, max_single_file_bytes=200)
 
 
+def test_enforce_resource_limits_ignores_single_file_cap_for_git_packfiles(tmp_path: Path):
+    repo_dir = tmp_path / "git_pack_repo"
+    pack_dir = repo_dir / ".git" / "objects" / "pack"
+    pack_dir.mkdir(parents=True)
+    (pack_dir / "pack-test.pack").write_bytes(b"x" * 500)
+    (repo_dir / "app.py").write_text("print('ok')")
+
+    # Packfile exceeds single-file cap (200 B) but stays within total repo cap (1000 B)
+    files, size = _enforce_resource_limits(
+        repo_dir, max_size_bytes=1000, max_single_file_bytes=200
+    )
+    assert files == 2
+    assert size >= 500
+
+    # Total repo size cap still applies to .git packfiles
+    with pytest.raises(ValueError, match="Repository exceeds size limit"):
+        _enforce_resource_limits(repo_dir, max_size_bytes=400, max_single_file_bytes=200)
+
+
 # -----------------------------------------------------------------------------
 # 4. Clone Failure, Timeout, and Real-Time Limit Handling
 # -----------------------------------------------------------------------------
