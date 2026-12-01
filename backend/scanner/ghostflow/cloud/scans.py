@@ -10,7 +10,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from ..auth.dependencies import get_authenticated_db, get_current_user
+from ..auth.dependencies import authenticated_db_session, get_authenticated_db, get_current_user
 from ..auth.models import AuthenticatedUser
 from ..db.models import Finding, Project, RootCause, Scan, ScanGraph
 from ..remote_scanner import (
@@ -19,6 +19,7 @@ from ..remote_scanner import (
     scan_remote_github_repository,
     validate_github_url,
 )
+from ..scan_jobs import create_scan_job, get_scan_job
 from .persistence import save_cloud_scan
 from .schemas import (
     CloudScanRequest,
@@ -222,6 +223,83 @@ def trigger_cloud_scan(
     )
 
     return _scan_to_detail(scan, db)
+
+
+@cloud_scans_router.post("/projects/{project_id}/scan-jobs", status_code=status.HTTP_202_ACCEPTED)
+def trigger_cloud_scan_job(
+    project_id: str,
+    request: CloudScanRequest = CloudScanRequest(),
+    user: AuthenticatedUser = Depends(get_current_user),
+    db: Session = Depends(get_authenticated_db),
+) -> dict[str, Any]:
+    """Start an asynchronous remote GitHub scan for a cloud project and return a job ID."""
+    try:
+        proj_uuid = uuid.UUID(str(project_id))
+    except (ValueError, AttributeError):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found.")
+
+    project = db.query(Project).filter(Project.id == proj_uuid, Project.user_id == user.id).first()
+    if not project:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found.")
+
+    target_repo = request.repo_url or project.repository_url
+    if not target_repo:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Project has no repository URL configured. Please specify a public GitHub repository URL.",
+        )
+
+    try:
+        validate_github_url(target_repo)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    openapi_path = request.openapi_path or project.default_openapi_path
+    scan_mode = request.scan_mode
+    timeout_seconds = request.timeout_seconds
+    auto_detect_openapi = request.auto_detect_openapi
+
+    def _worker() -> dict[str, Any]:
+        start_time = time.time()
+        report_data = scan_remote_github_repository(
+            repo_url=target_repo,
+            openapi_path=openapi_path,
+            auto_detect_openapi=auto_detect_openapi,
+            timeout_seconds=timeout_seconds,
+        )
+        duration_ms = int((time.time() - start_time) * 1000)
+
+        with authenticated_db_session(user) as job_db:
+            job_project = (
+                job_db.query(Project)
+                .filter(Project.id == proj_uuid, Project.user_id == user.id)
+                .first()
+            )
+            if not job_project:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found.")
+            scan = save_cloud_scan(
+                report_data=report_data,
+                project=job_project,
+                user_id=user.id,
+                db=job_db,
+                duration_ms=duration_ms,
+                scan_mode=scan_mode,
+            )
+            return _scan_to_detail(scan, job_db).model_dump()
+
+    return create_scan_job(_worker, owner_key=str(user.id))
+
+
+@cloud_scans_router.get("/scan-jobs/{job_id}")
+def get_cloud_scan_job_status(
+    job_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Poll the status of an authenticated user's cloud scan job."""
+    job = get_scan_job(job_id, owner_key=str(user.id))
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scan job not found.")
+    return job
 
 
 @cloud_scans_router.get("/scans", response_model=list[dict[str, Any]])

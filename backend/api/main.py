@@ -92,6 +92,10 @@ from ghostflow.transaction import (
     RepairTransactionManager,
     TransactionError,
 )
+from ghostflow.scan_jobs import (
+    create_scan_job,
+    get_scan_job,
+)
 
 app = FastAPI(title="GhostFlow Local Scanner", version="0.1.0", description="Local-first frontend/backend API contract analysis")
 
@@ -343,44 +347,66 @@ def scan_github(request: GitHubScanRequest):
         raise HTTPException(status_code=500, detail=f"Remote scan failed: {exc}") from exc
 
 
-@app.post("/api/scan")
-def scan(request: ScanRequest):
-    # Route public GitHub repository URLs to the secure isolated remote scanner
+def _execute_scan_request(request: ScanRequest) -> dict:
+    """Execute a remote or local scan request and persist summary to local history."""
     if request.project_path.strip().startswith("https://github.com/"):
-        try:
-            report_data = scan_remote_github_repository(
-                repo_url=request.project_path.strip(),
-                openapi_path=request.openapi_path,
-                auto_detect_openapi=request.auto_detect_openapi,
-            )
-            summary = save_scan(report_data)
-            report_data["scan_id"] = summary.scan_id
-            report_data["timestamp"] = summary.timestamp
-            return report_data
-        except ConcurrencyLimitError as exc:
-            raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": "5"}) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except TimeoutError as exc:
-            raise HTTPException(status_code=504, detail=str(exc)) from exc
-        except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"Remote scan failed: {exc}") from exc
-
-    target, allowed_roots = _verify_allowed_project(request.project_path)
-    try:
-        report_data = scan_project(
-            str(target),
+        report_data = scan_remote_github_repository(
+            repo_url=request.project_path.strip(),
             openapi_path=request.openapi_path,
             auto_detect_openapi=request.auto_detect_openapi,
-            allowed_roots=allowed_roots,
         )
-        # Auto-persist to persistent scan history
         summary = save_scan(report_data)
         report_data["scan_id"] = summary.scan_id
         report_data["timestamp"] = summary.timestamp
         return report_data
+
+    target, allowed_roots = _verify_allowed_project(request.project_path)
+    report_data = scan_project(
+        str(target),
+        openapi_path=request.openapi_path,
+        auto_detect_openapi=request.auto_detect_openapi,
+        allowed_roots=allowed_roots,
+    )
+    summary = save_scan(report_data)
+    report_data["scan_id"] = summary.scan_id
+    report_data["timestamp"] = summary.timestamp
+    return report_data
+
+
+@app.post("/api/scan")
+def scan(request: ScanRequest):
+    is_remote = request.project_path.strip().startswith("https://github.com/")
+    try:
+        return _execute_scan_request(request)
+    except ConcurrencyLimitError as exc:
+        raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": "5"}) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        if is_remote:
+            raise HTTPException(status_code=500, detail=f"Remote scan failed: {exc}") from exc
+        raise HTTPException(status_code=500, detail=f"Scan failed: {exc}") from exc
+
+
+@app.post("/api/scan/jobs", status_code=202)
+def start_scan_job(request: ScanRequest):
+    """Start a local or remote GitHub scan asynchronously and return a pollable job ID."""
+    if not request.project_path.strip().startswith("https://github.com/"):
+        _verify_allowed_project(request.project_path)
+    return create_scan_job(lambda: _execute_scan_request(request))
+
+
+@app.get("/api/scan/jobs/{job_id}")
+def poll_scan_job(job_id: str):
+    """Poll the status and result of an asynchronous scan job."""
+    job = get_scan_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Scan job not found.")
+    return job
 
 
 @app.get("/api/history", response_model=list[ScanHistorySummary])

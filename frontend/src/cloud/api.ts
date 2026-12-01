@@ -1,4 +1,4 @@
-import { API_BASE, ApiError, safeFetch } from '../api';
+import { API_BASE, ApiError, REMOTE_SCAN_TIMEOUT_MS, runAsyncScanJob, safeFetch } from '../api';
 import type { CloudComparison, CloudProject, CloudScanDetail, CloudScanSummary } from './types';
 
 async function handleCloudResponse<T>(response: Response, defaultErrorMsg: string): Promise<T> {
@@ -109,16 +109,17 @@ export async function triggerCloudScan(
     timeout_seconds?: number;
   }
 ): Promise<CloudScanDetail> {
-  const res = await safeFetch(
-    `${API_BASE}/api/cloud/projects/${encodeURIComponent(projectId)}/scans`,
+  return runAsyncScanJob<CloudScanDetail>(
+    `${API_BASE}/api/cloud/projects/${encodeURIComponent(projectId)}/scan-jobs`,
+    (jobId) => `${API_BASE}/api/cloud/scan-jobs/${encodeURIComponent(jobId)}`,
     {
       method: 'POST',
       headers: authHeaders(token),
       body: JSON.stringify(options ?? {}),
     },
-    60000 // 60s timeout for remote clone + AST analysis
+    'Cloud scan execution failed',
+    REMOTE_SCAN_TIMEOUT_MS,
   );
-  return handleCloudResponse<CloudScanDetail>(res, 'Cloud scan execution failed');
 }
 
 export async function getCloudScan(token: string, scanId: string): Promise<CloudScanDetail> {

@@ -529,3 +529,64 @@ def test_api_scan_limits_endpoint_and_classification():
     assert "best_effort" in data["enforcement"]
     assert len(data["enforcement"]["hard_enforced"]) >= 6
     assert len(data["enforcement"]["best_effort"]) >= 1
+
+
+def test_async_scan_job_completes_and_polls(tmp_path: Path):
+    import time as _time
+
+    mock_report = {
+        "project_path": "https://github.com/octocat/Hello-World",
+        "frontend_calls": 2,
+        "backend_routes": 2,
+        "findings": [],
+        "is_remote_github": True,
+        "read_only": True,
+    }
+    with patch("backend.api.main.scan_remote_github_repository", return_value=mock_report), patch(
+        "backend.api.main.save_scan",
+        return_value=MagicMock(scan_id="scan_async_001", timestamp="2026-12-01T00:00:00Z"),
+    ):
+        res = client.post(
+            "/api/scan/jobs",
+            json={"project_path": "https://github.com/octocat/Hello-World"},
+        )
+        assert res.status_code == 202
+        job_id = res.json()["job_id"]
+
+        for _ in range(20):
+            poll = client.get(f"/api/scan/jobs/{job_id}")
+            assert poll.status_code == 200
+            data = poll.json()
+            if data["status"] == "completed":
+                assert data["result"]["scan_id"] == "scan_async_001"
+                return
+            _time.sleep(0.05)
+
+        pytest.fail("Async scan job did not complete in time")
+
+
+def test_async_scan_job_propagates_concurrency_429():
+    import time as _time
+
+    with patch(
+        "backend.api.main.scan_remote_github_repository",
+        side_effect=ConcurrencyLimitError("Server busy: maximum concurrent remote scans (2) reached."),
+    ):
+        res = client.post(
+            "/api/scan/jobs",
+            json={"project_path": "https://github.com/octocat/Hello-World"},
+        )
+        assert res.status_code == 202
+        job_id = res.json()["job_id"]
+
+        for _ in range(20):
+            poll = client.get(f"/api/scan/jobs/{job_id}")
+            assert poll.status_code == 200
+            data = poll.json()
+            if data["status"] == "failed":
+                assert data["status_code"] == 429
+                assert "maximum concurrent remote scans" in data["error"]
+                return
+            _time.sleep(0.05)
+
+        pytest.fail("Async scan job did not record failure in time")

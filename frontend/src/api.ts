@@ -22,6 +22,8 @@ export const API_BASE =
   'http://127.0.0.1:8000';
 export const DEFAULT_TIMEOUT_MS = 30000;
 export const HEALTH_TIMEOUT_MS = 5000;
+export const REMOTE_SCAN_TIMEOUT_MS = 600_000; // 10 minutes total budget for async remote clone + AST analysis
+export const SCAN_JOB_POLL_INTERVAL_MS = 2000;
 
 export class ApiError extends Error {
   status?: number;
@@ -133,6 +135,70 @@ export async function checkHealth(timeoutMs = HEALTH_TIMEOUT_MS): Promise<Health
   return handleResponse<HealthStatus>(response, 'Health check failed');
 }
 
+interface AsyncScanJobStatus<T> {
+  job_id: string;
+  status: 'running' | 'completed' | 'failed';
+  result?: T | null;
+  error?: string | null;
+  status_code?: number | null;
+}
+
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new ApiError('Request was cancelled.', { isCancelled: true }));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new ApiError('Request was cancelled.', { isCancelled: true }));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+export async function runAsyncScanJob<T>(
+  startUrl: string,
+  pollUrlForJob: (jobId: string) => string,
+  init: RequestInit,
+  fallbackError: string,
+  totalTimeoutMs: number = REMOTE_SCAN_TIMEOUT_MS,
+  signal?: AbortSignal,
+): Promise<T> {
+  const startRes = await safeFetch(startUrl, { ...init, signal }, DEFAULT_TIMEOUT_MS);
+  const startData = await handleResponse<AsyncScanJobStatus<T>>(startRes, fallbackError);
+  const jobId = startData.job_id;
+  const deadline = Date.now() + totalTimeoutMs;
+
+  while (Date.now() < deadline) {
+    if (signal?.aborted) {
+      throw new ApiError('Request was cancelled.', { isCancelled: true });
+    }
+    await sleepWithAbort(SCAN_JOB_POLL_INTERVAL_MS, signal);
+    const pollRes = await safeFetch(
+      pollUrlForJob(jobId),
+      { method: 'GET', headers: init.headers, signal },
+      DEFAULT_TIMEOUT_MS,
+    );
+    const job = await handleResponse<AsyncScanJobStatus<T>>(pollRes, fallbackError);
+    if (job.status === 'completed' && job.result) {
+      return job.result;
+    }
+    if (job.status === 'failed') {
+      throw new ApiError(job.error || fallbackError, { status: job.status_code ?? 500 });
+    }
+  }
+
+  throw new ApiError(
+    `Scan timed out after ${Math.round(totalTimeoutMs / 1000)}s.`,
+    { isTimeout: true },
+  );
+}
+
 export async function scanProject(
   projectPath: string,
   openapiPath?: string,
@@ -140,20 +206,31 @@ export async function scanProject(
   timeoutMs: number = DEFAULT_TIMEOUT_MS,
   signal?: AbortSignal,
 ): Promise<ScanReport> {
-  const response = await safeFetch(
-    `${API_BASE}/api/scan`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_path: projectPath,
-        openapi_path: openapiPath ? openapiPath.trim() : null,
-        auto_detect_openapi: autoDetectOpenapi,
-      }),
+  const payload = JSON.stringify({
+    project_path: projectPath,
+    openapi_path: openapiPath ? openapiPath.trim() : null,
+    auto_detect_openapi: autoDetectOpenapi,
+  });
+  const init: RequestInit = {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: payload,
+    signal,
+  };
+
+  if (projectPath.trim().startsWith('https://github.com/')) {
+    const remoteTimeout = Math.max(timeoutMs, REMOTE_SCAN_TIMEOUT_MS);
+    return runAsyncScanJob<ScanReport>(
+      `${API_BASE}/api/scan/jobs`,
+      (jobId) => `${API_BASE}/api/scan/jobs/${encodeURIComponent(jobId)}`,
+      init,
+      'Remote GitHub scan failed',
+      remoteTimeout,
       signal,
-    },
-    timeoutMs,
-  );
+    );
+  }
+
+  const response = await safeFetch(`${API_BASE}/api/scan`, init, timeoutMs);
   return handleResponse<ScanReport>(response, 'Scan failed');
 }
 
@@ -308,25 +385,26 @@ export async function scanGitHubRepo(
   repoUrl: string,
   openapiPath?: string,
   autoDetectOpenapi: boolean = true,
-  timeoutMs: number = 60_000,
+  timeoutMs: number = REMOTE_SCAN_TIMEOUT_MS,
   signal?: AbortSignal,
 ): Promise<ScanReport> {
-  const response = await safeFetch(
-    `${API_BASE}/api/scan/github`,
+  return runAsyncScanJob<ScanReport>(
+    `${API_BASE}/api/scan/jobs`,
+    (jobId) => `${API_BASE}/api/scan/jobs/${encodeURIComponent(jobId)}`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        repo_url: repoUrl,
+        project_path: repoUrl,
         openapi_path: openapiPath ? openapiPath.trim() : null,
         auto_detect_openapi: autoDetectOpenapi,
-        timeout_seconds: Math.round(timeoutMs / 1000),
       }),
       signal,
     },
-    timeoutMs,
+    'Remote GitHub scan failed',
+    Math.max(timeoutMs, REMOTE_SCAN_TIMEOUT_MS),
+    signal,
   );
-  return handleResponse<ScanReport>(response, 'Remote GitHub scan failed');
 }
 
 export async function generateDeterministicProposal(

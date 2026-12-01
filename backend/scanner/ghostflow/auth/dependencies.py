@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from contextlib import contextmanager
 from typing import Generator
 
 from fastapi import Depends, HTTPException, Security, status
@@ -60,10 +61,9 @@ def get_optional_user(
     return get_current_user(credentials)
 
 
-def get_authenticated_db(
-    user: AuthenticatedUser = Depends(get_current_user),
-) -> Generator[Session, None, None]:
-    """Dependency yielding a SQLAlchemy Session scoped to the authenticated user.
+@contextmanager
+def authenticated_db_session(user: AuthenticatedUser) -> Generator[Session, None, None]:
+    """Context manager yielding a SQLAlchemy Session scoped to the authenticated user.
 
     In PostgreSQL mode:
     - Sets local role to 'authenticated' (enforcing RLS policies).
@@ -99,3 +99,11 @@ def get_authenticated_db(
         raise
     finally:
         session.close()
+
+
+def get_authenticated_db(
+    user: AuthenticatedUser = Depends(get_current_user),
+) -> Generator[Session, None, None]:
+    """FastAPI dependency yielding a SQLAlchemy Session scoped to the authenticated user."""
+    with authenticated_db_session(user) as session:
+        yield session
